@@ -59,8 +59,6 @@ data class OfflineCollectionRow(
     )
 }
 
-private const val ENQUEUE_GRACE_MS = 60_000L
-
 @Dao
 interface OfflineCollectionsDao {
     @Transaction
@@ -86,7 +84,7 @@ interface OfflineCollectionsDao {
     @Query(
         """
         DELETE FROM offline_collections
-        WHERE savedAt < :savedBefore
+        WHERE collectionKey IN (:keys)
           AND collectionKey NOT IN (
             SELECT batchKey FROM offline_download_tasks
             WHERE state IN ('QUEUED','RUNNING','PAUSED','RETRYING','FAILED')
@@ -97,13 +95,13 @@ interface OfflineCollectionsDao {
           )
         """
     )
-    suspend fun pruneWithoutDownloads(savedBefore: Long)
+    suspend fun forgetWithoutDownloads(keys: List<String>)
 
-    @Transaction
-    suspend fun save(collection: SavedOfflineCollection) {
-        pruneWithoutDownloads(savedBefore = collection.savedAt - ENQUEUE_GRACE_MS)
-        replace(collection)
-    }
+    @Query("SELECT DISTINCT collectionKey FROM offline_collection_tracks WHERE trackId IN (:trackIds)")
+    suspend fun keysContaining(trackIds: List<String>): List<String>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM offline_collections WHERE collectionKey = :key)")
+    suspend fun exists(key: String): Boolean
 
     @Transaction
     suspend fun replaceAll(collections: List<SavedOfflineCollection>) {

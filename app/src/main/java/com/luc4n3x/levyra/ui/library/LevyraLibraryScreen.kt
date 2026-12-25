@@ -701,6 +701,8 @@ private fun LevyraLibraryBrowseScreen(
     val offlineColumns = offlineShelfColumns(layout, LocalConfiguration.current.screenWidthDp)
     val openOffline = browse.offlineCollections.find(openOfflineKey).takeIf { category == LibraryCategory.Offline }
     val offlineKind = openOfflineKind?.takeIf { category == LibraryCategory.Offline && browse.offlineCollections.of(it).isNotEmpty() }
+    CloseWhenGone(present = openOffline != null) { openOfflineKey = null }
+    CloseWhenGone(present = offlineKind != null) { openOfflineKind = null }
     val offlineShelf = remember(browse, query, sort, direction, offlineKind) {
         offlineKind?.let { kind -> filterOfflineCollections(browse.offlineCollections.of(kind), query, sort, direction) }.orEmpty()
     }
@@ -1770,7 +1772,8 @@ private fun LevyraLibraryBrowseScreen(
                     selectedKeys = emptySet()
                 },
                 onDownload = {
-                    viewModel.exportTracks(selectedTracks, strings.offline)
+                    if (category == LibraryCategory.Playlists) selectedPlaylists.forEach(viewModel::exportPlaylist)
+                    else viewModel.exportTracks(selectedTracks, strings.offline)
                     selectedKeys = emptySet()
                 },
                 onAddToPlaylist = { addToPlaylistTracks = selectedTracks },
@@ -2226,7 +2229,7 @@ internal fun LevyraPlaylistDetailScreen(
                                     shuffleEnabled = playableTracks.size > 1,
                                     downloadEnabled = playableTracks.isNotEmpty(),
                                     onShuffle = { viewModel.playPlaylistItems(playlist.id, shuffle = true) },
-                                    onDownload = { viewModel.exportTracks(playableTracks, strings.offline) }
+                                    onDownload = { viewModel.exportPlaylist(playlist) }
                                 )
                             },
                             artwork = {

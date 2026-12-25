@@ -142,6 +142,42 @@ class OfflineCollectionsTest {
     }
 
     @Test
+    fun deletingACollectionSparesTracksAHiddenPlaylistNeeds() {
+        val album = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songA, songB))
+        val hidden = playlist("p1", "Private", listOf(songB), hidden = true)
+        val collections = buildOfflineCollections(items, listOf(hidden), emptyList(), emptyList(), listOf(album, saved("playlist:p1", BatchDownloadKind.Playlist, "Private", listOf(songB))))
+        assertTrue(collections.playlists.isEmpty())
+        assertEquals(listOf("download:1"), collections.deletableItems(collections.find("album:x")!!).map { it.key })
+    }
+
+    @Test
+    fun restoredCollectionsStayVisibleWithoutTheirFiles() {
+        val album = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songA, songB)).copy(savedAt = 7L)
+        val own = playlist("p1", "Road trip", listOf(songC))
+        val result = buildOfflineCollections(emptyList(), listOf(own, playlist("p2", "Never downloaded", listOf(songC))), emptyList(), emptyList(),
+            listOf(album, saved("playlist:p1", BatchDownloadKind.Playlist, "Road trip", listOf(songC))))
+        assertEquals(listOf(songA, songB), result.albums.single().missing)
+        assertEquals(7L, result.albums.single().savedAt)
+        assertEquals(listOf("Road trip"), result.playlists.map { it.title })
+        assertTrue(result.mixes.isEmpty() && result.artists.isEmpty())
+    }
+
+    @Test
+    fun aSavedAlbumKeepsOlderDownloadsOfTheSameAlbum() {
+        val album = saved("album:x", BatchDownloadKind.Album, "Album", listOf(songB))
+        val shown = buildOfflineCollections(items, emptyList(), emptyList(), emptyList(), listOf(album)).albums.single()
+        assertEquals(listOf("download:2", "download:1"), shown.keys())
+        assertTrue(shown.missing.isEmpty())
+    }
+
+    @Test
+    fun songsAlreadyOnTheDeviceAreNotReportedAsMissing() {
+        val own = playlist("p1", "Mixed", listOf(songA, track("local:external:7", "My recording", "Me")))
+        val shown = buildOfflineCollections(items, listOf(own), emptyList(), emptyList()).playlists.single()
+        assertEquals(listOf(songA), shown.entries.map { it.track })
+    }
+
+    @Test
     fun collectionsAreSearchedAndSorted() {
         val jazz = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songA))
         val absolution = saved("album:y", BatchDownloadKind.Album, "Absolution", listOf(songC))

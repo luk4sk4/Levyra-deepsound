@@ -1,6 +1,7 @@
 package com.luc4n3x.levyra.ui.library
 
 import androidx.compose.runtime.Immutable
+import com.luc4n3x.levyra.data.locallibrary.LOCAL_MEDIA_TRACK_ID_PREFIX
 import com.luc4n3x.levyra.data.locallibrary.downloadArtworkModel
 import com.luc4n3x.levyra.domain.BatchDownloadKind
 import com.luc4n3x.levyra.domain.DownloadOwnership
@@ -29,7 +30,8 @@ internal data class OfflineCollection(
     val subtitle: String = "",
     val coverUrl: String = "",
     val mix: OfflineMix? = null,
-    val saved: Boolean = false
+    val saved: Boolean = false,
+    val addedAt: Long = 0L
 ) {
     val items: List<LibraryOfflineItem> = entries.mapNotNull { it.item }
     val missing: List<Track> = entries.filter { it.item == null }.map { it.track }
@@ -37,7 +39,7 @@ internal data class OfflineCollection(
         .map { it.offlineArtwork }.filter(String::isNotBlank).take(COVER_TILES)
     val durationMs: Long = items.sumOf { it.download.durationMs.coerceAtLeast(0L) }
     val sizeBytes: Long = items.sumOf { it.download.sizeBytes }
-    val savedAt: Long = items.maxOfOrNull { it.download.savedAt } ?: 0L
+    val savedAt: Long = items.maxOfOrNull { it.download.savedAt } ?: addedAt
 }
 
 @Immutable
@@ -45,7 +47,8 @@ internal data class OfflineCollections(
     val albums: List<OfflineCollection> = emptyList(),
     val playlists: List<OfflineCollection> = emptyList(),
     val mixes: List<OfflineCollection> = emptyList(),
-    val artists: List<OfflineCollection> = emptyList()
+    val artists: List<OfflineCollection> = emptyList(),
+    val hiddenPlaylists: List<OfflineCollection> = emptyList()
 ) {
     fun of(kind: OfflineCollectionKind): List<OfflineCollection> = when (kind) {
         OfflineCollectionKind.Album -> albums
@@ -58,7 +61,7 @@ internal data class OfflineCollections(
         key?.let { wanted -> OfflineCollectionKind.entries.firstNotNullOfOrNull { kind -> of(kind).firstOrNull { it.key == wanted } } }
 
     fun deletableItems(collection: OfflineCollection): List<LibraryOfflineItem> {
-        val sharedKeys = (albums + playlists)
+        val sharedKeys = (albums + playlists + hiddenPlaylists)
             .filter { it.saved && it.key != collection.key }
             .flatMapTo(hashSetOf()) { other -> other.items.map { it.key } }
         return collection.items.filterNot { it.key in sharedKeys }
@@ -101,7 +104,7 @@ internal fun buildOfflineCollections(
     mostPlayed: List<Track>,
     saved: List<SavedOfflineCollection> = emptyList()
 ): OfflineCollections {
-    if (items.isEmpty()) return OfflineCollections.Empty
+    if (items.isEmpty() && saved.isEmpty()) return OfflineCollections.Empty
     val byTrackId = HashMap<String, LibraryOfflineItem>()
     val byText = HashMap<Pair<String, String>, MutableList<LibraryOfflineItem>>()
     items.forEach { item ->
@@ -113,7 +116,9 @@ internal fun buildOfflineCollections(
             ?: byText[normalizeLibraryText(track.title) to normalizeLibraryText(track.artist)]
                 ?.firstOrNull { sameRecordingLength(it.track, track) }
     fun entriesOf(tracks: List<Track>): List<OfflineEntry> =
-        tracks.map { OfflineEntry(it, match(it)) }.distinctBy { it.item?.key ?: "track:${libraryTrackKey(it.track)}" }
+        tracks.map { OfflineEntry(it, match(it)) }
+            .filterNot { it.item == null && it.track.id.startsWith(LOCAL_MEDIA_TRACK_ID_PREFIX) }
+            .distinctBy { it.item?.key ?: "track:${libraryTrackKey(it.track)}" }
     fun downloadedOnly(tracks: List<Track>): List<OfflineEntry> = entriesOf(tracks).filter { it.item != null }
 
     val savedAlbums = saved.filter { it.kind == BatchDownloadKind.Album }
@@ -125,10 +130,10 @@ internal fun buildOfflineCollections(
                 entries = entriesOf(album.tracks),
                 subtitle = leadArtist(album.tracks),
                 coverUrl = album.artworkUrl,
-                saved = true
+                saved = true,
+                addedAt = album.savedAt
             )
         }
-        .filter { it.items.isNotEmpty() }
 
     val knownTracks = saved.flatMap { it.tracks }.associateBy { it.id }
     val albumOrder = compareBy<LibraryOfflineItem>(
@@ -139,13 +144,18 @@ internal fun buildOfflineCollections(
         { it.download.id }
     )
     val savedAlbumItems = savedAlbums.flatMapTo(hashSetOf()) { album -> album.items.map { it.key } }
-    val savedAlbumNames = savedAlbums.mapTo(hashSetOf()) { normalizeLibraryText(it.title) to normalizeLibraryText(it.subtitle) }
-    val derivedAlbums = items
+    val looseByAlbum = items
         .filter { it.key !in savedAlbumItems && it.download.album.isNotBlank() && !isGenericAlbumName(it.download.album) }
         .groupBy { normalizeLibraryText(it.download.album) to normalizeLibraryText(leadArtist(it.download.artist)) }
+        .mapValues { (_, members) -> members.sortedWith(albumOrder) }
+    fun albumName(album: OfflineCollection) = normalizeLibraryText(album.title) to normalizeLibraryText(album.subtitle)
+    val completedAlbums = savedAlbums.map { album ->
+        album.copy(entries = album.entries + looseByAlbum[albumName(album)].orEmpty().map { OfflineEntry(it.track, it) })
+    }
+    val savedAlbumNames = savedAlbums.mapTo(hashSetOf(), ::albumName)
+    val derivedAlbums = looseByAlbum
         .filter { (name, members) -> members.size >= MIN_DERIVED_ALBUM_TRACKS && name !in savedAlbumNames }
-        .map { (name, members) ->
-            val ordered = members.sortedWith(albumOrder)
+        .map { (name, ordered) ->
             OfflineCollection(
                 key = "album-tag:${name.second}|${name.first}",
                 kind = OfflineCollectionKind.Album,
@@ -157,18 +167,21 @@ internal fun buildOfflineCollections(
 
     val savedByKey = saved.associateBy { it.key }
     val ownPlaylistKeys = playlists.mapTo(hashSetOf()) { it.offlineKey() }
-    val ownPlaylists = playlists
-        .filterNot { it.hidden }
+    val (hiddenPlaylists, ownPlaylists) = playlists
         .map { playlist ->
-            OfflineCollection(
+            val snapshot = savedByKey[playlist.offlineKey()]
+            playlist.hidden to OfflineCollection(
                 key = playlist.offlineKey(),
                 kind = OfflineCollectionKind.Playlist,
                 title = playlist.name,
                 entries = entriesOf(playlist.items().flatMap { it.playableTracks() }),
                 coverUrl = playlist.coverUrl,
-                saved = playlist.offlineKey() in savedByKey
+                saved = snapshot != null,
+                addedAt = snapshot?.savedAt ?: 0L
             )
         }
+        .partition { (hidden, _) -> hidden }
+        .let { (hidden, shown) -> hidden.map { it.second } to shown.map { it.second } }
     val remotePlaylists = saved
         .filter { it.kind == BatchDownloadKind.Playlist && it.key !in ownPlaylistKeys }
         .map { playlist ->
@@ -178,7 +191,8 @@ internal fun buildOfflineCollections(
                 title = playlist.title,
                 entries = entriesOf(playlist.tracks),
                 coverUrl = playlist.artworkUrl,
-                saved = true
+                saved = true,
+                addedAt = playlist.savedAt
             )
         }
 
@@ -208,10 +222,11 @@ internal fun buildOfflineCollections(
 
     val savedFirst = compareByDescending<OfflineCollection> { it.saved }.thenByDescending { it.savedAt }
     return OfflineCollections(
-        albums = (savedAlbums + derivedAlbums).sortedByDescending { it.savedAt },
-        playlists = (ownPlaylists + remotePlaylists).filter { it.items.isNotEmpty() }.sortedWith(savedFirst),
+        albums = (completedAlbums + derivedAlbums).sortedByDescending { it.savedAt },
+        playlists = (ownPlaylists + remotePlaylists).filter { it.saved || it.items.isNotEmpty() }.sortedWith(savedFirst),
         mixes = mixes,
-        artists = artists
+        artists = artists,
+        hiddenPlaylists = hiddenPlaylists
     )
 }
 

@@ -1024,14 +1024,14 @@ abstract class LevyraDatabase : RoomDatabase() {
                 db.execSQL(
                     "INSERT INTO offline_collections (collectionKey, kind, title, artworkUrl, savedAt) " +
                         "SELECT batchKey, MAX(batchKind), MAX(batchTitle), MAX(batchArtworkUrl), MIN(createdAt) " +
-                        "FROM offline_download_tasks WHERE batchKey <> '' AND state <> 'CANCELLED' GROUP BY batchKey"
+                        "FROM offline_download_tasks WHERE batchKey <> '' AND batchKind <> 'Artist' AND state <> 'CANCELLED' GROUP BY batchKey"
                 )
                 db.execSQL(
                     "INSERT INTO offline_collection_tracks (collectionKey, position, trackId, payload) " +
                         "SELECT t.batchKey, (SELECT COUNT(*) FROM offline_download_tasks AS o WHERE o.batchKey = t.batchKey " +
                         "AND o.state <> 'CANCELLED' AND (o.batchPosition < t.batchPosition " +
                         "OR (o.batchPosition = t.batchPosition AND o.taskKey < t.taskKey))), t.trackId, t.payload " +
-                        "FROM offline_download_tasks AS t WHERE t.batchKey <> '' AND t.state <> 'CANCELLED'"
+                        "FROM offline_download_tasks AS t WHERE t.batchKey <> '' AND t.batchKind <> 'Artist' AND t.state <> 'CANCELLED'"
                 )
             }
         }

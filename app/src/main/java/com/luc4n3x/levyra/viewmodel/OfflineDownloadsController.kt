@@ -12,6 +12,7 @@ import com.luc4n3x.levyra.data.local.DownloadEntity
 import com.luc4n3x.levyra.data.local.DownloadedTracksDao
 import com.luc4n3x.levyra.data.local.OfflineCollectionsDao
 import com.luc4n3x.levyra.data.local.OfflineDownloadTasksDao
+import com.luc4n3x.levyra.data.locallibrary.LOCAL_MEDIA_TRACK_ID_PREFIX
 import com.luc4n3x.levyra.data.locallibrary.downloadArtworkModel
 import com.luc4n3x.levyra.data.runCatchingPreservingCancellation
 import com.luc4n3x.levyra.domain.BatchDownload
@@ -68,6 +69,7 @@ import timber.log.Timber
 
 private val ACTIVE_DOWNLOAD_STATES = setOf("QUEUED", "RUNNING", "PAUSED", "RETRYING")
 private const val DOWNLOAD_QUALITY_PROBE_TTL_MS = 5L * 60L * 1_000L
+private const val SQL_ARGUMENT_CHUNK = 900
 
 internal interface OfflineDownloadsHost {
     fun cleanUserError(error: Throwable): String
@@ -97,6 +99,7 @@ internal class OfflineDownloadsController(
     private var downloadQualityProbeJob: Job? = null
     var lastDownloadQualityProbe: CachedDownloadQualityProbe? = null
     private val batchEnqueueJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val firstTimeBatches: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val selectionEnqueueJobs: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val activeDownloadKeys = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val activeDownloadTitles = ConcurrentHashMap<String, String>()
@@ -332,17 +335,24 @@ internal class OfflineDownloadsController(
     fun cancelBatchDownload(batchKey: String) {
         if (batchKey.isBlank()) return
         scope.launch {
-            val appContext = context
-            batchEnqueueJobs.remove(batchKey)?.cancelAndJoin()
-            withContext(Dispatchers.IO) {
-                offlineDownloadTasksDao.batchTasks(batchKey)
-                    .filter { it.state in ACTIVE_DOWNLOAD_STATES }
-                    .forEach { task ->
-                        runCatchingPreservingCancellation { OfflineExportWorker.cancel(appContext, task.taskKey) }
-                            .onFailure { Timber.w(it, "batch child cancel failed") }
-                    }
-                offlineDownloadTasksDao.deleteBatch(batchKey)
+            stopBatch(batchKey)
+            if (firstTimeBatches.remove(batchKey)) {
+                withContext(Dispatchers.IO) { offlineCollectionsDao.forgetWithoutDownloads(listOf(batchKey)) }
             }
+        }
+    }
+
+    private suspend fun stopBatch(batchKey: String) {
+        val appContext = context
+        batchEnqueueJobs.remove(batchKey)?.cancelAndJoin()
+        withContext(Dispatchers.IO) {
+            offlineDownloadTasksDao.batchTasks(batchKey)
+                .filter { it.state in ACTIVE_DOWNLOAD_STATES }
+                .forEach { task ->
+                    runCatchingPreservingCancellation { OfflineExportWorker.cancel(appContext, task.taskKey) }
+                        .onFailure { Timber.w(it, "batch child cancel failed") }
+                }
+            offlineDownloadTasksDao.deleteBatch(batchKey)
         }
     }
 
@@ -374,11 +384,12 @@ internal class OfflineDownloadsController(
         canonicalId: String,
         title: String,
         artworkUrl: String,
-        tracks: List<Track>
+        tracks: List<Track>,
+        requested: List<Track> = tracks
     ) {
         val batchKey = batchDownloadKey(kind, canonicalId, title)
         if (batchKey.isBlank()) {
-            exportTracksSequential(tracks, title)
+            exportTracksSequential(requested, title)
             return
         }
         val currentState = uiState.value
@@ -387,11 +398,17 @@ internal class OfflineDownloadsController(
             return
         }
         if (batchEnqueueJobs[batchKey]?.isActive == true) return
-        val wanted = tracks
+        fun downloadable(candidates: List<Track>) = candidates
             .filter { it.id.isNotBlank() || it.videoUrl.isNotBlank() || it.title.isNotBlank() }
+            .filterNot { it.id.startsWith(LOCAL_MEDIA_TRACK_ID_PREFIX) }
             .distinctBy { downloadKeyFor(it) }
-        if (wanted.isEmpty()) return
-        val pending = wanted.filterNot { track ->
+        val strings = LevyraStrings.forCode(currentState.languageCode)
+        val wanted = downloadable(tracks)
+        if (wanted.isEmpty()) {
+            if (tracks.isNotEmpty()) uiState.update { it.copy(offlineExportMessage = strings.alreadyOffline) }
+            return
+        }
+        val pending = downloadable(requested).filterNot { track ->
             val existing = currentState.downloads.firstOrNull { it.trackId == track.id }
             existing?.ownership != DownloadOwnership.SMART_OFFLINE &&
                 currentState.downloadSettings.shouldSkipExistingDownload(
@@ -399,7 +416,6 @@ internal class OfflineDownloadsController(
                     downloadedTrackIds = currentState.downloadedTrackIds
                 )
         }
-        val strings = LevyraStrings.forCode(currentState.languageCode)
         batchEnqueueJobs[batchKey] = scope.launch {
             val appContext = context
             uiState.update {
@@ -408,13 +424,16 @@ internal class OfflineDownloadsController(
                         if (pending.isEmpty()) strings.alreadyOffline else strings.artistCatalogCopy().downloadStartedHint
                 )
             }
-            runCatchingPreservingCancellation {
-                withContext(Dispatchers.IO) {
-                    offlineCollectionsDao.save(
-                        SavedOfflineCollection(batchKey, kind, title, artworkUrl, System.currentTimeMillis(), wanted)
-                    )
-                }
-            }.onFailure { error -> Timber.e(error, "offline collection save failed") }
+            if (kind != BatchDownloadKind.Artist) {
+                runCatchingPreservingCancellation {
+                    withContext(Dispatchers.IO) {
+                        if (!offlineCollectionsDao.exists(batchKey)) firstTimeBatches += batchKey
+                        offlineCollectionsDao.replace(
+                            SavedOfflineCollection(batchKey, kind, title, artworkUrl, System.currentTimeMillis(), wanted)
+                        )
+                    }
+                }.onFailure { error -> Timber.e(error, "offline collection save failed") }
+            }
             pending.forEachIndexed { index, track ->
                 val downloadKey = downloadKeyFor(track)
                 val enqueued = runCatchingPreservingCancellation {
@@ -439,7 +458,10 @@ internal class OfflineDownloadsController(
     }
 
     fun forgetOfflineCollection(key: String) {
-        scope.launch(Dispatchers.IO) { offlineCollectionsDao.delete(key) }
+        scope.launch {
+            stopBatch(key)
+            withContext(Dispatchers.IO) { offlineCollectionsDao.delete(key) }
+        }
     }
 
     fun exportTracksSequential(tracks: List<Track>, label: String) {
@@ -685,6 +707,10 @@ internal class OfflineDownloadsController(
                     } else {
                         failed += download.title
                     }
+                }
+                uniqueDownloads.map { it.trackId }.filter(String::isNotBlank).chunked(SQL_ARGUMENT_CHUNK).forEach { trackIds ->
+                    offlineCollectionsDao.keysContaining(trackIds).chunked(SQL_ARGUMENT_CHUNK)
+                        .forEach { offlineCollectionsDao.forgetWithoutDownloads(it) }
                 }
                 deleted to failed
             }

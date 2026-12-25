@@ -29,16 +29,17 @@ class LevyraDatabaseMigration36To37Test {
     fun remainingBatchTasksBecomeSavedCollectionsInOrder() {
         val name = "migration-36-37-test"
         helper.createDatabase(name, 36).use { db ->
-            fun task(key: String, batch: String, position: Int, state: String) = db.execSQL(
+            fun task(key: String, batch: String, position: Int, state: String, kind: String = "Album") = db.execSQL(
                 "INSERT INTO offline_download_tasks (taskKey, trackId, payload, title, artist, state, progress, workId, error, " +
                     "createdAt, updatedAt, batchKey, batchTitle, batchKind, batchArtworkUrl, batchPosition, ownership) VALUES " +
-                    "('$key', '$key', 'payload-$key', 'T', 'A', '$state', 100, 'w', '', 5, 6, '$batch', 'Jazz', 'Album', 'https://a', $position, 'MANUAL')"
+                    "('$key', '$key', 'payload-$key', 'T', 'A', '$state', 100, 'w', '', 5, 6, '$batch', 'Jazz', '$kind', 'https://a', $position, 'MANUAL')"
             )
             task("second", "album:x", 1, "SUCCEEDED")
             task("first", "album:x", 0, "SUCCEEDED")
             task("twin", "album:x", 1, "FAILED")
             task("dropped", "album:x", 2, "CANCELLED")
             task("loose", "", 0, "SUCCEEDED")
+            task("catalog", "artist:y", 0, "SUCCEEDED", kind = "Artist")
         }
         helper.runMigrationsAndValidate(name, 37, true, *LevyraDatabase.MIGRATIONS).use { db ->
             db.query("SELECT collectionKey, kind, title, artworkUrl, savedAt FROM offline_collections").use { rows ->
@@ -61,25 +62,28 @@ class LevyraDatabaseMigration36To37Test {
     }
 
     @Test
-    fun savingReplacesTheTracklistAndForgetsCollectionsWithoutDownloads() = runBlocking {
+    fun collectionsAreForgottenOnlyWithTheirLastDownload() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, LevyraDatabase::class.java).build()
         try {
             val dao = database.offlineCollectionsDao()
-            dao.save(collection("album:kept", savedAt = 1L, "a", "b"))
-            dao.save(collection("album:gone", savedAt = 2L, "z"))
+            dao.replace(collection("album:kept", savedAt = 1L, "a", "b"))
+            dao.replace(collection("album:gone", savedAt = 2L, "a", "z"))
+            dao.replace(collection("playlist:restored", savedAt = 3L, "c"))
             database.downloadedTracksDao().insert(download("b"))
+            assertTrue(dao.exists("playlist:restored"))
 
-            dao.save(collection("playlist:new", savedAt = 1_000_000L, "c"))
-            assertEquals(listOf("playlist:new", "album:kept"), dao.all().map { it.collection.collectionKey })
+            assertEquals(setOf("album:kept", "album:gone"), dao.keysContaining(listOf("a")).toSet())
+            dao.forgetWithoutDownloads(dao.keysContaining(listOf("a")))
+            assertEquals(listOf("playlist:restored", "album:kept"), dao.all().map { it.collection.collectionKey })
 
-            dao.save(collection("album:kept", savedAt = 1_000_001L, "b", "a", "d"))
+            dao.replace(collection("album:kept", savedAt = 1_000_001L, "b", "a", "d"))
             val kept = dao.all().first().toSavedCollection()
             assertEquals(BatchDownloadKind.Album, kept.kind)
             assertEquals(listOf("b", "a", "d"), kept.tracks.map { it.id })
 
             dao.delete("album:kept")
-            assertEquals(listOf("playlist:new"), dao.all().map { it.collection.collectionKey })
+            assertEquals(listOf("playlist:restored"), dao.all().map { it.collection.collectionKey })
         } finally {
             database.close()
         }

@@ -14,11 +14,14 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luc4n3x.levyra.MainActivity
+import com.luc4n3x.levyra.data.LevyraBackupManager
 import com.luc4n3x.levyra.data.local.DownloadEntity
 import com.luc4n3x.levyra.data.local.LevyraDatabase
 import com.luc4n3x.levyra.domain.BatchDownloadKind
+import com.luc4n3x.levyra.domain.Playlist
 import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.Track
+import com.luc4n3x.levyra.domain.batchDownloadKey
 import com.luc4n3x.levyra.player.AndroidAutoLibrary
 import com.luc4n3x.levyra.player.queue.PersistentQueueEngine
 import com.luc4n3x.levyra.ui.LocalAnimationsEnabled
@@ -46,11 +49,10 @@ class OfflineCollectionsDeviceTest {
     private val database = LevyraDatabase.get(context)
     private val strings = LevyraStrings.forCode("en")
     private val files = mutableListOf<File>()
-    private val downloadIds = mutableListOf<Long>()
 
     @Before
     fun setUp() = runBlocking {
-        listOf("Closing", "Opening").forEach { downloadIds += database.downloadedTracksDao().insert(download(it)) }
+        listOf("Closing", "Opening").forEach { database.downloadedTracksDao().insert(download(it)) }
         database.offlineCollectionsDao().replace(
             SavedOfflineCollection(
                 key = ALBUM_KEY,
@@ -66,7 +68,8 @@ class OfflineCollectionsDeviceTest {
     @After
     fun tearDown() {
         runBlocking {
-            downloadIds.forEach { database.downloadedTracksDao().deleteById(it) }
+            val dao = database.downloadedTracksDao()
+            dao.all().filter { it.trackId.startsWith(TRACK_PREFIX) }.forEach { dao.deleteById(it.id) }
             database.offlineCollectionsDao().delete(ALBUM_KEY)
         }
         files.forEach(File::delete)
@@ -99,6 +102,47 @@ class OfflineCollectionsDeviceTest {
             await("Back did not return to the shelves") { find("Interlude") == null }
             assertNull(find("Interlude"))
         }
+    }
+
+    @Test
+    fun downloadingAnOwnPlaylistSavesItAndCancellingForgetsIt() {
+        val dao = database.offlineCollectionsDao()
+        val playlist = Playlist("levyra-device", "Device playlist", "", listOf(track("Unheard"), track("Opening")), createdAt = 0L, updatedAt = 0L)
+        val key = batchDownloadKey(BatchDownloadKind.Playlist, playlist.id, playlist.name)
+        fun saved() = runBlocking { dao.all() }.firstOrNull { it.collection.collectionKey == key }?.toSavedCollection()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun onModel(block: (LevyraViewModel) -> Unit) = scenario.onActivity { block(ViewModelProvider(it)[LevyraViewModel::class.java]) }
+            try {
+                onModel { it.exportPlaylist(playlist.copy(tracks = listOf(track("Unheard")))) }
+                await("The playlist was not saved") { saved()?.tracks?.map { it.title } == listOf("Unheard") }
+                onModel { it.cancelBatchDownload(key) }
+                await("A cancelled playlist without files stayed") { saved() == null }
+                assertTrue(runBlocking { database.offlineDownloadTasksDao().batchTasks(key) }.isEmpty())
+
+                await("The playlist was not saved again") {
+                    onModel { it.exportPlaylist(playlist) }
+                    saved()?.tracks?.map { it.title } == listOf("Unheard", "Opening")
+                }
+                onModel { it.cancelBatchDownload(key) }
+                await("The queue did not stop") { runBlocking { database.offlineDownloadTasksDao().batchTasks(key) }.isEmpty() }
+                assertEquals("Device playlist", saved()?.title)
+            } finally {
+                onModel { it.forgetOfflineCollection(key) }
+                await("The playlist was not forgotten") { saved() == null }
+            }
+        }
+    }
+
+    @Test
+    fun aRestoredBackupKeepsDownloadedCollections() = runBlocking {
+        val backup = File.createTempFile("collections-", ".levyra", context.cacheDir).also(files::add)
+        val manager = LevyraBackupManager(context)
+        manager.exportTo(Uri.fromFile(backup))
+        database.offlineCollectionsDao().delete(ALBUM_KEY)
+        manager.restoreFrom(Uri.fromFile(backup))
+        val restored = database.offlineCollectionsDao().all().first { it.collection.collectionKey == ALBUM_KEY }.toSavedCollection()
+        assertEquals("Device album", restored.title)
+        assertEquals(listOf("Opening", "Interlude", "Closing"), restored.tracks.map { it.title })
     }
 
     @Test
@@ -166,7 +210,7 @@ class OfflineCollectionsDeviceTest {
         )
     }
 
-    private fun trackId(title: String) = "LvyDevice$title"
+    private fun trackId(title: String) = TRACK_PREFIX + title
 
     private fun track(title: String) = Track(
         id = trackId(title),
@@ -200,6 +244,7 @@ class OfflineCollectionsDeviceTest {
 
     private companion object {
         const val ALBUM_KEY = "album:levyra-device-album"
+        const val TRACK_PREFIX = "LvyDevice"
         const val SAMPLE_RATE = 48_000
         const val TRACK_MS = 2_000L
     }

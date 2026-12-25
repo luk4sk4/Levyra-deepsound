@@ -446,7 +446,7 @@ private fun offlineKindSeed(kind: OfflineCollectionKind): Color = when (kind) {
     OfflineCollectionKind.Artist -> LevyraPastelRose
 }
 
-private val OfflineCollection.partialLabel: String?
+internal val OfflineCollection.partialLabel: String?
     get() = if (missing.isEmpty()) null else "${items.size}/${entries.size}"
 
 internal fun LazyListScope.offlineCollectionRails(
@@ -648,7 +648,7 @@ private fun OfflineCollectionCard(collection: OfflineCollection, modifier: Modif
             modifier = Modifier.padding(top = 6.dp)
         )
         Text(
-            collection.subtitle.ifBlank { strings.formatTrackCount(collection.items.size) },
+            collection.subtitle.ifBlank { strings.formatTrackCount(collection.entries.size) },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
@@ -681,6 +681,8 @@ private fun OfflineCollectionRow(collection: OfflineCollection, onOpen: () -> Un
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play, tint = LevyraCyan) }
+        if (collection.items.isNotEmpty()) {
+            IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play, tint = LevyraCyan) }
+        }
     }
 }

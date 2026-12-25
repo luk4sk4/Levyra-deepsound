@@ -6199,7 +6199,10 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun exportOpenPlaylist() {
-        val playlist = _state.value.openPlaylist ?: return
+        _state.value.openPlaylist?.let(::exportPlaylist)
+    }
+
+    fun exportPlaylist(playlist: Playlist) {
         startBatchDownload(
             kind = BatchDownloadKind.Playlist,
             canonicalId = playlist.id,
@@ -6286,7 +6289,8 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
         canonicalId = collection.key.substringAfter(':'),
         title = collection.title,
         artworkUrl = collection.coverUrl,
-        tracks = collection.entries.map { it.track }
+        tracks = collection.entries.map { it.track },
+        requested = collection.missing
     )
 
     fun forgetOfflineCollection(key: String) = offlineDownloads.forgetOfflineCollection(key)
@@ -6306,8 +6310,9 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
         canonicalId: String,
         title: String,
         artworkUrl: String,
-        tracks: List<Track>
-    ) = offlineDownloads.startBatchDownload(kind, canonicalId, title, artworkUrl, tracks)
+        tracks: List<Track>,
+        requested: List<Track> = tracks
+    ) = offlineDownloads.startBatchDownload(kind, canonicalId, title, artworkUrl, tracks, requested)
 
     private fun albumBatchUnavailableMessage(): String =
         LevyraStrings.forCode(_state.value.languageCode).albumTracksUnavailable

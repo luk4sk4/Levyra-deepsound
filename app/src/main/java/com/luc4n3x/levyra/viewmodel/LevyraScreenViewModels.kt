@@ -550,6 +550,7 @@ class LibraryViewModel(root: LevyraViewModel) : LevyraScreenViewModel(root, ::li
     fun deletePlaylist(playlistId: String) = root.deletePlaylist(playlistId)
     fun deletePlaylists(playlistIds: Collection<String>) = root.deletePlaylists(playlistIds)
     fun exportOpenPlaylist() = root.exportOpenPlaylist()
+    fun exportPlaylist(playlist: Playlist) = root.exportPlaylist(playlist)
     fun exportTrack(track: Track) = root.exportTrack(track)
     fun exportTracks(tracks: List<Track>, label: String) = root.exportTracks(tracks, label)
     fun openPlaylistImport(prefill: String? = null) = root.openPlaylistImport(prefill)

@@ -93,6 +93,12 @@ internal fun OfflineCollectionScreen(
     val selectableIds = remember(tracks) { tracks.map(::trackSelectionKey) }
     val selectedTracks = remember(tracks, selection.selectedIds) { selection.resolveSelected(tracks, ::trackSelectionKey) }
     val pendingDownloads = collection.missing.count { downloadProgressFor(it, state) != null }
+    fun removeCollection() {
+        confirmDelete = false
+        viewModel.forgetOfflineCollection(collection.key)
+        if (deletable.isNotEmpty()) onDelete(deletable.map { it.download })
+        onClose()
+    }
 
     LaunchedEffect(selectableIds) { selection.retainAvailable(selectableIds) }
     BackHandler(enabled = backEnabled && !selection.isActive) { onClose() }
@@ -121,8 +127,8 @@ internal fun OfflineCollectionScreen(
                 item(key = "offline-top-bar") {
                     OfflineCollectionTopBar(
                         onClose = onClose,
-                        onQueue = { viewModel.addTracksToQueue(collection.items.map { it.track }) },
-                        onDelete = { confirmDelete = true }.takeIf {
+                        onQueue = { viewModel.addTracksToQueue(collection.items.map { it.track }.ifEmpty { tracks }) },
+                        onDelete = { if (deletable.isEmpty()) removeCollection() else confirmDelete = true }.takeIf {
                             collection.kind == OfflineCollectionKind.Album || collection.kind == OfflineCollectionKind.Playlist
                         }
                     )
@@ -136,7 +142,10 @@ internal fun OfflineCollectionScreen(
                         playLabel = strings.play,
                         shuffleLabel = strings.shuffle,
                         downloadLabel = collectionStrings.downloadAll,
-                        onPlay = { ordered, _ -> viewModel.playDownloads(ordered.mapNotNull { itemByTrack[it.id]?.download }, shuffled = false) },
+                        onPlay = { ordered, first ->
+                            val files = ordered.mapNotNull { itemByTrack[it.id]?.download }
+                            if (files.isEmpty()) viewModel.playFrom(ordered, first) else viewModel.playDownloads(files, shuffled = false)
+                        },
                         onDownload = { viewModel.downloadOfflineCollection(collection) }
                     )
                 }
@@ -227,13 +236,17 @@ internal fun OfflineCollectionScreen(
         deleteLabel = strings.delete,
         strings = collectionStrings,
         onDismiss = { confirmDelete = false },
-        onConfirm = {
-            confirmDelete = false
-            viewModel.forgetOfflineCollection(collection.key)
-            onDelete(deletable.map { it.download })
-            onClose()
-        }
+        onConfirm = ::removeCollection
     )
+}
+
+@Composable
+internal fun CloseWhenGone(present: Boolean, onGone: () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(present) {
+        if (shown && !present) onGone()
+        shown = present
+    }
 }
 
 @Composable
@@ -301,7 +314,7 @@ private fun OfflineCollectionHero(collection: OfflineCollection) {
             )
         }
         Text(
-            listOf(
+            collection.partialLabel.takeIf { collection.items.isEmpty() } ?: listOf(
                 strings.formatTrackCount(collection.items.size),
                 strings.formatLibraryDuration(collection.durationMs),
                 strings.formatLibraryBytes(collection.sizeBytes)
