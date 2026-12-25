@@ -221,6 +221,10 @@ class LevyraAppModel internal constructor(
         scope.launch { tracks.forEach(downloadController::enqueue) }
     }
 
+    fun downloadCollection(ref: CollectionRef, tracks: List<Track>) {
+        scope.launch { downloadController.enqueueCollection(ref, tracks) }
+    }
+
     fun refreshDiscover() {
         if (settingsStore.current.onboardingCompleted) {
             val settings = settingsStore.current

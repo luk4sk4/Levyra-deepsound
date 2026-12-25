@@ -56,7 +56,7 @@ Each section displays its own count and allows users to play, add to the queue, 
 
 ## Offline Downloads
 
-The download action is available from every track-row menu and directly from the player. Downloads are stored in `%APPDATA%\Levyra\offline` and tracked in `downloads.json`.
+The download action is available from every track-row menu and directly from the player. Albums and playlists downloaded as a whole keep their own shelf, cover and track order in Library → Offline. Downloads are stored in `%APPDATA%\Levyra\offline` and tracked in `downloads.json`.
 
 The download engine:
 

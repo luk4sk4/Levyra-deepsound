@@ -59,6 +59,7 @@ fun PlaylistScreen(
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffleAll: () -> Unit,
+    onDownloadAll: () -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
     onRemoveTrack: (String, Int) -> Unit,
@@ -180,6 +181,9 @@ fun PlaylistScreen(
                             }
                             OutlinedButton(onClick = onShuffleAll, enabled = playlist.tracks.isNotEmpty()) {
                                 Text(strings.shufflePlay)
+                            }
+                            OutlinedButton(onClick = onDownloadAll, enabled = playlist.tracks.isNotEmpty()) {
+                                Text(strings.downloadAction)
                             }
                             OutlinedButton(onClick = { renaming = !renaming }) {
                                 Text(strings.playlistRename)

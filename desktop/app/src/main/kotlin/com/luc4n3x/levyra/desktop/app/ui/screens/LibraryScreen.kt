@@ -62,6 +62,7 @@ import com.luc4n3x.levyra.desktop.app.ui.theme.LocalAccentColor
 import com.luc4n3x.levyra.desktop.core.model.CollectionRef
 import com.luc4n3x.levyra.desktop.core.model.Track
 import com.luc4n3x.levyra.desktop.core.storage.HistoryEntry
+import com.luc4n3x.levyra.desktop.core.storage.DownloadCollection
 import com.luc4n3x.levyra.desktop.core.storage.DownloadData
 import com.luc4n3x.levyra.desktop.core.storage.DownloadRecord
 import com.luc4n3x.levyra.desktop.core.storage.DownloadStatus
@@ -86,12 +87,15 @@ fun LibraryScreen(
     onCancelDownload: (String) -> Unit,
     onRetryDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
+    onDownloadMissing: (DownloadCollection) -> Unit,
+    onDeleteDownloadCollection: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val shared = remember(strings.languageCode) { SharedStrings.forCode(strings.languageCode) }
     var selectedTab by remember { mutableStateOf<LibraryTab?>(null) }
     var query by remember { mutableStateOf("") }
+    var openDownloadId by remember { mutableStateOf<String?>(null) }
     val history = remember(library.history) { library.history.sortedByDescending { it.playedAt } }
     val historyTracks = remember(history) { history.map { it.track } }
     val recent = remember(historyTracks) { historyTracks.distinctBy { it.id } }
@@ -103,6 +107,8 @@ fun LibraryScreen(
     val pulse = remember(library.history) { libraryPulse(library.history) }
     val orderedDownloads = remember(downloads.records) { downloads.records.sortedByDescending { it.updatedAt } }
     val completedCount = orderedDownloads.count { it.status == DownloadStatus.COMPLETED }
+    val openDownload = downloads.collections.firstOrNull { it.ref.id == openDownloadId }.takeIf { selectedTab == LibraryTab.DOWNLOADS }
+    val listedDownloads = remember(downloads, openDownload, orderedDownloads) { openDownload?.let(downloads::recordsOf) ?: orderedDownloads }
     val searchResults = remember(query, library, orderedDownloads) {
         val needle = query.trim()
         if (needle.isEmpty()) {
@@ -136,7 +142,7 @@ fun LibraryScreen(
                     LibraryTab.MOST_PLAYED -> shared.formatTrackCount(mostPlayed.size)
                 },
                 backLabel = shared.back,
-                onBack = { selectedTab = null }.takeIf { selectedTab != null }
+                onBack = { if (openDownload != null) openDownloadId = null else selectedTab = null }.takeIf { selectedTab != null }
             ) {
                 when (selectedTab) {
                     LibraryTab.PLAYLISTS -> {
@@ -314,16 +320,29 @@ fun LibraryScreen(
                     EmptyState(icon = OfflineIcons.Download, title = strings.libraryEmptyDownloads, body = strings.downloadAction)
                 }
             } else {
-                items(orderedDownloads.size, key = { orderedDownloads[it].id }) { index ->
-                    val record = orderedDownloads[index]
+                if (openDownload == null) {
+                    downloadCollectionShelves(downloads, shared) { openDownloadId = it.ref.id }
+                } else {
+                    item(key = "download-collection-hero") {
+                        DownloadCollectionHero(
+                            collection = openDownload,
+                            downloads = downloads,
+                            onPlay = { actions.onPlay(it, 0) },
+                            onDownloadMissing = { onDownloadMissing(openDownload) },
+                            onDelete = { onDeleteDownloadCollection(openDownload.ref.id) }
+                        )
+                    }
+                }
+                items(listedDownloads.size, key = { listedDownloads[it].id }) { index ->
+                    val record = listedDownloads[index]
                     DownloadLibraryRow(
                         record = record,
-                        shape = LibraryShapes.grouped(index, 0, orderedDownloads.size, 1),
+                        shape = LibraryShapes.grouped(index, 0, listedDownloads.size, 1),
                         isCurrent = record.track.id == actions.currentTrackId,
                         onPlay = {
                             if (record.isPlayable) {
                                 val selectedKey = record.playableTrack().playbackQueueKey
-                                val tracks = orderedDownloads.asSequence()
+                                val tracks = listedDownloads.asSequence()
                                     .filter { it.isPlayable }
                                     .map(DownloadRecord::playableTrack)
                                     .distinctBy { it.playbackQueueKey }

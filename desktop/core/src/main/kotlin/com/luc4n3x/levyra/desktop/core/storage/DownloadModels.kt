@@ -1,5 +1,6 @@
 package com.luc4n3x.levyra.desktop.core.storage
 
+import com.luc4n3x.levyra.desktop.core.model.CollectionRef
 import com.luc4n3x.levyra.desktop.core.model.Track
 import com.luc4n3x.levyra.desktop.core.sponsorblock.SponsorSegment
 import kotlinx.serialization.Serializable
@@ -53,6 +54,27 @@ data class DownloadRecord(
 }
 
 @Serializable
-data class DownloadData(
-    val records: List<DownloadRecord> = emptyList()
+data class DownloadCollection(
+    val ref: CollectionRef,
+    val tracks: List<Track>
 )
+
+@Serializable
+data class DownloadData(
+    val records: List<DownloadRecord> = emptyList(),
+    val collections: List<DownloadCollection> = emptyList()
+) {
+    fun recordsOf(collection: DownloadCollection): List<DownloadRecord> {
+        val recordsById = records.associateBy { it.id }
+        return collection.tracks.mapNotNull { recordsById[it.downloadId] }.distinctBy { it.id }
+    }
+
+    fun exclusiveRecordsOf(collection: DownloadCollection): List<DownloadRecord> {
+        val shared = collections.filter { it.ref.id != collection.ref.id }
+            .flatMapTo(hashSetOf()) { other -> other.tracks.map { it.downloadId } }
+        return recordsOf(collection).filterNot { it.id in shared }
+    }
+}
+
+val Track.downloadId: String
+    get() = id.ifBlank { "${title.trim().lowercase()}|${artist.trim().lowercase()}" }

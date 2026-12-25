@@ -3,14 +3,17 @@ package com.luc4n3x.levyra.desktop.app.state
 import com.luc4n3x.levyra.desktop.app.DesktopDiagnostics
 import com.luc4n3x.levyra.desktop.core.catalog.CatalogRepository
 import com.luc4n3x.levyra.desktop.core.extractor.ExtractorHttp
+import com.luc4n3x.levyra.desktop.core.model.CollectionRef
 import com.luc4n3x.levyra.desktop.core.model.Track
 import com.luc4n3x.levyra.desktop.core.sponsorblock.SponsorBlockRepository
 import com.luc4n3x.levyra.desktop.core.sponsorblock.SponsorSegment
 import com.luc4n3x.levyra.desktop.core.storage.AppPaths
+import com.luc4n3x.levyra.desktop.core.storage.DownloadCollection
 import com.luc4n3x.levyra.desktop.core.storage.DownloadData
 import com.luc4n3x.levyra.desktop.core.storage.DownloadRecord
 import com.luc4n3x.levyra.desktop.core.storage.DownloadStatus
 import com.luc4n3x.levyra.desktop.core.storage.DownloadStore
+import com.luc4n3x.levyra.desktop.core.storage.downloadId
 import com.luc4n3x.levyra.desktop.core.storage.SettingsStore
 import com.luc4n3x.levyra.desktop.core.stream.ResolvedAudio
 import com.luc4n3x.levyra.desktop.core.stream.StreamResolver
@@ -81,7 +84,7 @@ class OfflineDownloadController(
             .forEach { start(it.id) }
     }
 
-    fun recordFor(track: Track): DownloadRecord? = store.record(downloadId(track))
+    fun recordFor(track: Track): DownloadRecord? = store.record(track.downloadId)
 
     fun completedTrack(track: Track): Track? {
         if (track.isOffline) return null
@@ -91,7 +94,7 @@ class OfflineDownloadController(
 
     fun enqueue(track: Track) {
         if (track.isLocalFile) return
-        val id = downloadId(track)
+        val id = track.downloadId
         val existing = store.record(id)
         if (existing?.isPlayable == true && Files.isRegularFile(Path.of(existing.filePath))) return
         val now = System.currentTimeMillis()
@@ -113,6 +116,20 @@ class OfflineDownloadController(
         }
         store.upsert(record)
         start(id)
+    }
+
+    fun enqueueCollection(ref: CollectionRef, tracks: List<Track>) {
+        val downloadable = tracks.filterNot { it.isLocalFile }
+        if (downloadable.isEmpty()) return
+        store.saveCollection(DownloadCollection(ref, downloadable.map { it.asLibraryEntry() }))
+        downloadable.forEach(::enqueue)
+    }
+
+    fun deleteCollection(id: String) {
+        val collection = store.current.collections.firstOrNull { it.ref.id == id } ?: return
+        val removable = store.current.exclusiveRecordsOf(collection)
+        store.forgetCollection(id)
+        removable.forEach { delete(it.id) }
     }
 
     fun cancel(id: String) {
@@ -520,10 +537,6 @@ class OfflineDownloadController(
             "aac" in normalized || "m4a" in normalized || "mp4" in normalized -> "m4a"
             else -> "m4a"
         }
-    }
-
-    private fun downloadId(track: Track): String = track.id.ifBlank {
-        "${track.title.trim().lowercase()}|${track.artist.trim().lowercase()}"
     }
 
     companion object {

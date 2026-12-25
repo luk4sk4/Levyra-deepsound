@@ -1,5 +1,7 @@
 package com.luc4n3x.levyra.desktop.core.storage
 
+import com.luc4n3x.levyra.desktop.core.model.CollectionKind
+import com.luc4n3x.levyra.desktop.core.model.CollectionRef
 import com.luc4n3x.levyra.desktop.core.model.Track
 import com.luc4n3x.levyra.desktop.core.sponsorblock.SponsorSegment
 import java.nio.file.Files
@@ -70,6 +72,30 @@ class DownloadStoreTest {
         assertEquals(file.toString(), record.playableTrack().offlinePath)
         assertEquals(segments, record.playableTrack().offlineSponsorSegments)
         assertTrue(record.playableTrack().asLibraryEntry().offlineSponsorSegments.isEmpty())
+    }
+
+    @Test
+    fun `collections keep their order and disappear with their last download`() {
+        fun song(id: String) = track.copy(id = id, title = id)
+        fun collection(id: String, vararg ids: String) = DownloadCollection(
+            CollectionRef(id = id, title = id, url = "https://$id", kind = CollectionKind.ALBUM),
+            ids.map(::song)
+        )
+        val store = newStore()
+        listOf("a", "b", "c").forEach { store.upsert(DownloadRecord(id = it, track = song(it))) }
+        store.saveCollection(collection("album", "b", "missing", "a"))
+        store.saveCollection(collection("mix", "a", "c"))
+
+        val saved = newStore().current
+        val album = saved.collections.single { it.ref.id == "album" }
+        assertEquals(listOf("b", "a"), saved.recordsOf(album).map { it.id })
+        assertEquals(listOf("b"), saved.exclusiveRecordsOf(album).map { it.id })
+
+        store.remove("a")
+        store.remove("b")
+        assertEquals(listOf("mix"), store.current.collections.map { it.ref.id })
+        store.forgetCollection("mix")
+        assertTrue(store.current.collections.isEmpty())
     }
 
     @Test

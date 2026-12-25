@@ -37,7 +37,16 @@ class DownloadStore(
     }
 
     fun remove(id: String) = mutate { data ->
-        data.copy(records = data.records.filterNot { it.id == id })
+        val remaining = data.copy(records = data.records.filterNot { it.id == id })
+        remaining.copy(collections = remaining.collections.filter { remaining.recordsOf(it).isNotEmpty() })
+    }
+
+    fun saveCollection(collection: DownloadCollection) = mutate { data ->
+        data.copy(collections = listOf(collection) + data.collections.filterNot { it.ref.id == collection.ref.id })
+    }
+
+    fun forgetCollection(id: String) = mutate { data ->
+        data.copy(collections = data.collections.filterNot { it.ref.id == id })
     }
 
     fun reconcile(downloadsDirectory: Path) = mutate { data ->

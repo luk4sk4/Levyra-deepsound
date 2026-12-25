@@ -28,6 +28,7 @@ import com.luc4n3x.levyra.desktop.app.state.*
 import com.luc4n3x.levyra.desktop.app.ui.components.TrackActions
 import com.luc4n3x.levyra.desktop.app.ui.components.navigation.LevyraSidebar
 import com.luc4n3x.levyra.desktop.app.ui.i18n.*
+import com.luc4n3x.levyra.desktop.app.ui.screens.LibraryScreen
 import com.luc4n3x.levyra.desktop.app.ui.screens.NowPlayingScreen
 import com.luc4n3x.levyra.desktop.app.ui.screens.PlaylistScreen
 import com.luc4n3x.levyra.desktop.app.ui.screens.sortedPlaylistRows
@@ -35,6 +36,11 @@ import com.luc4n3x.levyra.domain.PlaylistTrackSort
 import com.luc4n3x.levyra.desktop.app.ui.player.PlayerBar
 import com.luc4n3x.levyra.desktop.app.ui.theme.*
 import com.luc4n3x.levyra.desktop.core.model.*
+import com.luc4n3x.levyra.desktop.core.storage.DownloadCollection
+import com.luc4n3x.levyra.desktop.core.storage.DownloadData
+import com.luc4n3x.levyra.desktop.core.storage.DownloadRecord
+import com.luc4n3x.levyra.desktop.core.storage.DownloadStatus
+import com.luc4n3x.levyra.desktop.core.storage.LibraryData
 import com.luc4n3x.levyra.desktop.core.storage.LocalPlaylist
 import com.luc4n3x.levyra.desktop.player.PlayerQueue
 import com.luc4n3x.levyra.ui.i18n.LevyraStrings
@@ -86,7 +92,7 @@ class DesktopPreviewTest {
         ImageComposeScene(1200, 800) {
             LevyraTheme(ThemeMode.DARK) {
                 CompositionLocalProvider(LocalStrings provides stringsFor(AppLanguage.ENGLISH)) {
-                    PlaylistScreen(playlist, actions, {}, {}, {}, {}, {}, { _, _ -> }, {})
+                    PlaylistScreen(playlist, actions, {}, {}, {}, {}, {}, {}, { _, _ -> }, {})
                 }
             }
         }.use { scene ->
@@ -95,6 +101,61 @@ class DesktopPreviewTest {
             assertTrue("Expected both occurrences, found $rows", rows >= 2)
         }
     }
+
+    @Test fun downloadedAlbumOpensInItsOwnOrder() {
+        val strings = stringsFor(AppLanguage.ENGLISH)
+        val shared = LevyraStrings.forCode(strings.languageCode)
+        fun song(id: String, artist: String = "Queen") = Track(id, "Song $id", artist, videoUrl = "", durationMs = 200_000)
+        fun record(track: Track, updatedAt: Long) = DownloadRecord(
+            id = track.id, track = track, status = DownloadStatus.COMPLETED, filePath = "C:/music/${track.id}.m4a",
+            bytesDownloaded = 4_200_000, totalBytes = 4_200_000, mediaLabel = "AAC · 128 kbps", updatedAt = updatedAt
+        )
+        val jazz = listOf(song("Mustapha"), song("Jealousy"), song("Bicycle Race"))
+        val loose = song("Loose single", "Muse")
+        val downloads = DownloadData(
+            records = listOf(record(jazz[2], 1L), record(jazz[0], 2L), record(loose, 3L)),
+            collections = listOf(
+                DownloadCollection(CollectionRef("jazz", "Jazz", "Queen", url = "", kind = CollectionKind.ALBUM), jazz),
+                DownloadCollection(CollectionRef("mix", "Road trip", url = "", kind = CollectionKind.PLAYLIST), listOf(loose, jazz[0]))
+            )
+        )
+        val actions = TrackActions("", { false }, { _, _ -> }, {}, {}, {}, {})
+        ImageComposeScene(1200, 900) {
+            LevyraTheme(ThemeMode.DARK) {
+                CompositionLocalProvider(LocalStrings provides strings) {
+                    Surface {
+                        LibraryScreen(LibraryData(), downloads, actions, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }.use { scene ->
+            fun roots() = scene.semanticsOwners.map { it.rootSemanticsNode }
+            fun open(text: String, preview: String) {
+                val node = roots().firstNotNullOfOrNull { findClickable(it, text) }
+                assertNotNull("Missing $text", node)
+                node!!.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.render().close()
+                scene.render(2_000_000_000L).use { image ->
+                    Files.write(Files.createDirectories(Path.of("build", "previews")).resolve("$preview.png"), image.encodeToData()!!.bytes)
+                }
+            }
+            scene.render().close()
+            open(shared.offline, "offline-shelves")
+            open("Jazz", "offline-album")
+            assertEquals(0, roots().sumOf { countText(it, loose.title) })
+            assertEquals(1, roots().sumOf { countText(it, "2/3 · Queen") })
+            val tops = listOf(jazz[0], jazz[2]).map { track -> roots().firstNotNullOf { findText(it, track.title) }.boundsInRoot.top }
+            assertTrue("Album order lost: $tops", tops[0] < tops[1])
+        }
+    }
+
+    private fun findText(node: SemanticsNode, text: String): SemanticsNode? =
+        if (node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true) node
+        else node.children.firstNotNullOfOrNull { findText(it, text) }
+
+    private fun findClickable(node: SemanticsNode, text: String): SemanticsNode? =
+        node.children.firstNotNullOfOrNull { findClickable(it, text) }
+            ?: node.takeIf { it.config.getOrNull(SemanticsActions.OnClick) != null && countText(it, text) > 0 }
 
     @Test fun sortedRowsKeepTheSavedOccurrenceOfRepeatedTracks() {
         val first = Track("repeat", "Repeated recording", "Artist", videoUrl = "", durationMs = 200_000)

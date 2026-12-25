@@ -58,6 +58,7 @@ import com.luc4n3x.levyra.desktop.app.ui.components.navigation.LevyraSidebar
 import com.luc4n3x.levyra.desktop.app.ui.components.tracksTextInputFocus
 import com.luc4n3x.levyra.desktop.app.ui.i18n.LevyraStrings
 import com.luc4n3x.levyra.desktop.app.ui.i18n.LocalStrings
+import com.luc4n3x.levyra.desktop.app.ui.screens.downloadRef
 import com.luc4n3x.levyra.desktop.app.ui.screens.LegalTermsScreen
 import com.luc4n3x.levyra.ui.i18n.LEGAL_TERMS_VERSION
 import com.luc4n3x.levyra.ui.i18n.LevyraL10n
@@ -522,7 +523,11 @@ fun LevyraRoot(model: LevyraAppModel, onExit: () -> Unit) {
                                                                         }
                                                                     )
                                                                 },
-                                                                onDownloadAll = { model.catalogController.loadAllCollectionTracks(model::downloadArtistTracks) },
+                                                                onDownloadAll = {
+                                                                    collection.ref?.let { ref ->
+                                                                        model.catalogController.loadAllCollectionTracks { model.downloadCollection(ref, it) }
+                                                                    }
+                                                                },
                                                                 onOpenCollection = model::openCollection
                                                             )
                                                         }
@@ -607,6 +612,9 @@ fun LevyraRoot(model: LevyraAppModel, onExit: () -> Unit) {
                                                                     }
                                                                 )
                                                             }
+                                                        },
+                                                        onDownloadAll = {
+                                                            playlist?.let { model.downloadCollection(it.downloadRef(), it.tracks) }
                                                         },
                                                         onRename = { name ->
                                                             playlist?.let { model.libraryStore.renamePlaylist(it.id, name) }
@@ -1055,7 +1063,9 @@ private fun LibraryHost(
         },
         onCancelDownload = model.downloadController::cancel,
         onRetryDownload = model.downloadController::retry,
-        onDeleteDownload = model.downloadController::delete
+        onDeleteDownload = model.downloadController::delete,
+        onDownloadMissing = { model.downloadCollection(it.ref, it.tracks) },
+        onDeleteDownloadCollection = model.downloadController::deleteCollection
     )
 }
 
