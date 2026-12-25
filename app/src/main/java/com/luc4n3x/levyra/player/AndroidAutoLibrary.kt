@@ -189,7 +189,7 @@ class AndroidAutoLibrary(
             ID_AUTO_HOME_RECOMMENDED -> smartRecommended().androidAutoWindow(window).map { trackItem(it) }
             ID_AUTO_HOME_FLOW -> flowTracks().androidAutoWindow(window).map { trackItem(it) }
             ID_FAVORITES -> favorites(window).map { trackItem(it) }
-            ID_DOWNLOADS -> downloads(window).map { trackItem(it) }
+            ID_DOWNLOADS -> downloadChildren(window)
             ID_RECENTS -> recents(window).map { trackItem(it) }
             ID_PLAYLISTS -> playlists(window).map { playlist -> playlistFolder(playlist) }
             ID_RADIO_FAVORITES -> radioFavoriteItems().androidAutoWindow(window)
@@ -199,6 +199,8 @@ class AndroidAutoLibrary(
                 parentId.startsWith(ID_LOCAL_SECTION_PREFIX) ||
                     parentId.startsWith(ID_LOCAL_ALBUM_PREFIX) || parentId.startsWith(ID_LOCAL_ARTIST_PREFIX) ->
                     localListChildren(parentId, page, pageSize)
+                parentId.startsWith(ID_OFFLINE_COLLECTION_PREFIX) ->
+                    offlineCollectionTracks(parentId).androidAutoWindow(window).map { localTrackItem(it, parentId) }
                 parentId.startsWith(ID_PLAYLIST_PREFIX) ->
                     playlistTracks(parentId.removePrefix(ID_PLAYLIST_PREFIX), window).map { trackItem(it) }
                 parentId.startsWith(ID_ALBUM_PREFIX) -> albumTracks(parentId).androidAutoWindow(window).map { trackItem(it) }
@@ -289,6 +291,8 @@ class AndroidAutoLibrary(
                 ?: folder(mediaId, appContext.getString(R.string.car_artists_title), appContext.getString(R.string.car_artist_unavailable))
             mediaId.startsWith(ID_LOCAL_TRACK_PREFIX) -> localTrackFor(mediaId)?.let { (track, parentId) -> localTrackItem(track, parentId) }
                 ?: LevyraStrings.forCode(contentLanguage()).let { strings -> folder(mediaId, strings.localOnDevice, strings.localFileUnavailable) }
+            mediaId.startsWith(ID_OFFLINE_COLLECTION_PREFIX) -> offlineCollectionFolders().firstOrNull { it.mediaId == mediaId }
+                ?: folder(mediaId, appContext.getString(R.string.car_downloads), appContext.getString(R.string.car_item_unavailable))
             mediaId.startsWith(ID_PLAYLIST_PREFIX) -> playlistStore.load(mediaId.removePrefix(ID_PLAYLIST_PREFIX))?.let { playlistFolder(it) }
                 ?: folder(
                     mediaId,
@@ -812,14 +816,49 @@ class AndroidAutoLibrary(
     private suspend fun localTrackFor(mediaId: String): Pair<Track, String>? {
         val parentId = mediaId.removePrefix(ID_LOCAL_TRACK_PREFIX).substringBeforeLast(LOCAL_TRACK_SEPARATOR)
         val key = mediaId.substringAfterLast(LOCAL_TRACK_SEPARATOR)
-        val track = localCatalog().tracksOf(parentId)?.firstOrNull { localTrackKey(it) == key } ?: return null
+        val track = groupTracks(parentId).firstOrNull { localTrackKey(it) == key } ?: return null
         return track to parentId
+    }
+
+    private suspend fun groupTracks(parentId: String): List<Track> =
+        if (parentId.startsWith(ID_OFFLINE_COLLECTION_PREFIX)) offlineCollectionTracks(parentId) else localCatalog().tracksOf(parentId).orEmpty()
+
+    private suspend fun downloadChildren(window: AndroidAutoPageWindow): List<MediaItem> {
+        val folders = offlineCollectionFolders()
+        val shown = folders.androidAutoWindow(window)
+        val rest = AndroidAutoPageWindow((window.offset - folders.size).coerceAtLeast(0), window.limit - shown.size)
+        return shown + downloads(rest).map { trackItem(it) }
+    }
+
+    private suspend fun offlineCollectionFolders(): List<MediaItem> {
+        val downloads = downloadedTracksById()
+        return database.offlineCollectionsDao().all().map { it.toSavedCollection() }.mapNotNull { collection ->
+            val count = collection.tracks.count { it.id in downloads }
+            if (count == 0) return@mapNotNull null
+            val id = ID_OFFLINE_COLLECTION_PREFIX + collection.key
+            localizedFolders().remove(id)
+            folder(
+                id,
+                collection.title,
+                appContext.resources.getQuantityString(R.plurals.car_tracks_count, count, count),
+                artwork = collection.artworkUrl
+            )
+        }
+    }
+
+    private suspend fun offlineCollectionTracks(parentId: String): List<Track> {
+        val key = parentId.removePrefix(ID_OFFLINE_COLLECTION_PREFIX)
+        val collection = database.offlineCollectionsDao().all().firstOrNull { it.collection.collectionKey == key } ?: return emptyList()
+        val downloads = downloadedTracksById()
+        return collection.toSavedCollection().tracks.mapNotNull { track ->
+            downloads[track.id]?.let { track.copy(streamUrl = it.uri.trim(), videoStreamUrl = "") }
+        }.distinctTracks()
     }
 
     private suspend fun playableLocal(mediaId: String): MediaItem {
         val parentId = mediaId.removePrefix(ID_LOCAL_TRACK_PREFIX).substringBeforeLast(LOCAL_TRACK_SEPARATOR)
         val key = mediaId.substringAfterLast(LOCAL_TRACK_SEPARATOR)
-        val tracks = localCatalog().tracksOf(parentId).orEmpty()
+        val tracks = groupTracks(parentId)
         val index = tracks.indexOfFirst { localTrackKey(it) == key }
         if (index < 0 || !localLibrary.contentReadable(tracks[index].streamUrl)) {
             localLibrary.requestScan(LocalScanMode.Quick, force = true)
@@ -1379,6 +1418,7 @@ class AndroidAutoLibrary(
         const val ID_PLAYLISTS = "levyra:auto:playlists"
         const val ID_RECENTS = "levyra:auto:recents"
         const val ID_PLAYLIST_PREFIX = "levyra:auto:playlist:"
+        const val ID_OFFLINE_COLLECTION_PREFIX = "levyra:auto:offline-collection:"
         const val ID_ALBUM_PREFIX = "levyra:auto:album:"
         const val ID_ARTIST_PREFIX = "levyra:auto:artist:"
         const val ID_TRACK_PREFIX = "levyra:auto:track:"
