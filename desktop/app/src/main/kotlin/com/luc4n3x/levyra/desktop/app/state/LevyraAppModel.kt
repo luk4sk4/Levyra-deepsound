@@ -222,7 +222,11 @@ class LevyraAppModel internal constructor(
     }
 
     fun downloadCollection(ref: CollectionRef, tracks: List<Track>) {
-        scope.launch { downloadController.enqueueCollection(ref, tracks) }
+        scope.launch(Dispatchers.IO) { downloadController.enqueueCollection(ref, tracks) }
+    }
+
+    fun deleteDownloadCollection(id: String) {
+        scope.launch(Dispatchers.IO) { downloadController.deleteCollection(id) }
     }
 
     fun refreshDiscover() {

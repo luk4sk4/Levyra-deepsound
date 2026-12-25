@@ -1065,7 +1065,7 @@ private fun LibraryHost(
         onRetryDownload = model.downloadController::retry,
         onDeleteDownload = model.downloadController::delete,
         onDownloadMissing = { model.downloadCollection(it.ref, it.tracks) },
-        onDeleteDownloadCollection = model.downloadController::deleteCollection
+        onDeleteDownloadCollection = model::deleteDownloadCollection
     )
 }
 

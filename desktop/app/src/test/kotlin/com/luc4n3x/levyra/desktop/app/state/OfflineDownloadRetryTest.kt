@@ -37,6 +37,27 @@ class OfflineDownloadRetryTest {
         } finally { controller.shutdown() }
     }
 
+    @Test fun aCollectionKeepsRepeatedSongsOnceAndDeletingItSparesSharedOnes() = runTest {
+        val paths = AppPaths(temporary.newFolder().toPath()).prepare()
+        val store = DownloadStore.create(paths)
+        val controller = OfflineDownloadController(backgroundScope, paths, PendingResolver(false), CatalogRepository(),
+            SettingsStore.create(paths), store, { _, _ -> error("Unexpected transcoding") })
+        fun song(id: String) = Track(id, id, "Artist", videoUrl = Track.watchUrlOf(id))
+        fun ref(id: String) = CollectionRef(id = id, title = id, url = "", kind = CollectionKind.PLAYLIST)
+        try {
+            controller.enqueueCollection(ref("loop"), listOf(song("a"), song("b"), song("a")))
+            controller.enqueueCollection(ref("other"), listOf(song("b")))
+            val loop = store.current.collections.single { it.ref.id == "loop" }
+            assertEquals(listOf("a", "b"), loop.tracks.map { it.id })
+            assertEquals(loop.tracks.size, store.current.recordsOf(loop).size)
+
+            controller.deleteCollection("loop")
+            runCurrent()
+            assertEquals(listOf("other"), store.current.collections.map { it.ref.id })
+            assertEquals(listOf("b"), store.current.records.map { it.id })
+        } finally { controller.shutdown() }
+    }
+
     private fun verifyRetry(expired: Boolean) = runTest {
         val paths = AppPaths(temporary.newFolder().toPath()).prepare()
         val partial = paths.downloadsDirectory.resolve("matched.m4a.part")

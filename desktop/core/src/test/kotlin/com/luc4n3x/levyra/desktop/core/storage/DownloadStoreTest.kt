@@ -94,8 +94,9 @@ class DownloadStoreTest {
         store.remove("a")
         store.remove("b")
         assertEquals(listOf("mix"), store.current.collections.map { it.ref.id })
-        store.forgetCollection("mix")
+        store.removeCollection("mix", setOf("c"))
         assertTrue(store.current.collections.isEmpty())
+        assertTrue(store.current.records.isEmpty())
     }
 
     @Test

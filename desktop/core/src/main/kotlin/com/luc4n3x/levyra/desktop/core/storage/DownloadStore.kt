@@ -36,17 +36,25 @@ class DownloadStore(
         data.copy(records = records)
     }
 
-    fun remove(id: String) = mutate { data ->
-        val remaining = data.copy(records = data.records.filterNot { it.id == id })
-        remaining.copy(collections = remaining.collections.filter { remaining.recordsOf(it).isNotEmpty() })
+    fun remove(id: String) = mutate { it.withoutRecords(setOf(id)) }
+
+    fun saveCollection(collection: DownloadCollection, queued: List<DownloadRecord> = emptyList()) = mutate { data ->
+        val now = nowMillis()
+        val queuedById = queued.associate { it.id to it.copy(updatedAt = now) }
+        val known = data.records.mapTo(hashSetOf()) { it.id }
+        data.copy(
+            records = queuedById.values.filterNot { it.id in known } + data.records.map { queuedById[it.id] ?: it },
+            collections = listOf(collection) + data.collections.filterNot { it.ref.id == collection.ref.id }
+        )
     }
 
-    fun saveCollection(collection: DownloadCollection) = mutate { data ->
-        data.copy(collections = listOf(collection) + data.collections.filterNot { it.ref.id == collection.ref.id })
+    fun removeCollection(id: String, recordIds: Set<String>) = mutate { data ->
+        data.copy(collections = data.collections.filterNot { it.ref.id == id }).withoutRecords(recordIds)
     }
 
-    fun forgetCollection(id: String) = mutate { data ->
-        data.copy(collections = data.collections.filterNot { it.ref.id == id })
+    private fun DownloadData.withoutRecords(ids: Set<String>): DownloadData {
+        val remaining = copy(records = records.filterNot { it.id in ids })
+        return remaining.copy(collections = collections.filter { remaining.recordsOf(it).isNotEmpty() })
     }
 
     fun reconcile(downloadsDirectory: Path) = mutate { data ->

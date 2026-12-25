@@ -93,12 +93,18 @@ class OfflineDownloadController(
     }
 
     fun enqueue(track: Track) {
-        if (track.isLocalFile) return
+        val record = queuedRecord(track) ?: return
+        store.upsert(record)
+        start(record.id)
+    }
+
+    private fun queuedRecord(track: Track): DownloadRecord? {
+        if (track.isLocalFile) return null
         val id = track.downloadId
         val existing = store.record(id)
-        if (existing?.isPlayable == true && Files.isRegularFile(Path.of(existing.filePath))) return
+        if (existing?.isPlayable == true && Files.isRegularFile(Path.of(existing.filePath))) return null
         val now = System.currentTimeMillis()
-        val record = if (existing == null) {
+        return if (existing == null) {
             DownloadRecord(
                 id = id,
                 track = track.asLibraryEntry(),
@@ -114,22 +120,21 @@ class OfflineDownloadController(
                 updatedAt = now
             )
         }
-        store.upsert(record)
-        start(id)
     }
 
     fun enqueueCollection(ref: CollectionRef, tracks: List<Track>) {
-        val downloadable = tracks.filterNot { it.isLocalFile }
+        val downloadable = tracks.filterNot { it.isLocalFile }.distinctBy { it.downloadId }
         if (downloadable.isEmpty()) return
-        store.saveCollection(DownloadCollection(ref, downloadable.map { it.asLibraryEntry() }))
-        downloadable.forEach(::enqueue)
+        val queued = downloadable.mapNotNull(::queuedRecord)
+        store.saveCollection(DownloadCollection(ref, downloadable.map { it.asLibraryEntry() }), queued)
+        queued.forEach { start(it.id) }
     }
 
     fun deleteCollection(id: String) {
         val collection = store.current.collections.firstOrNull { it.ref.id == id } ?: return
         val removable = store.current.exclusiveRecordsOf(collection)
-        store.forgetCollection(id)
-        removable.forEach { delete(it.id) }
+        removable.forEach(::discard)
+        store.removeCollection(id, removable.mapTo(hashSetOf()) { it.id })
     }
 
     fun cancel(id: String) {
@@ -147,15 +152,19 @@ class OfflineDownloadController(
     }
 
     fun delete(id: String) {
-        jobs.remove(id)?.cancel()
         val record = store.record(id) ?: return
+        discard(record)
+        store.remove(id)
+    }
+
+    private fun discard(record: DownloadRecord) {
+        jobs.remove(record.id)?.cancel()
         runCatching { record.filePath.takeIf { it.isNotBlank() }?.let { Files.deleteIfExists(Path.of(it)) } }
         record.temporaryPath.takeIf { it.isNotBlank() }?.let { rawPath ->
             val temporary = Path.of(rawPath)
             runCatching { Files.deleteIfExists(temporary) }
             cleanupAuxiliaryPartials(temporary)
         }
-        store.remove(id)
     }
 
     fun shutdown() {
