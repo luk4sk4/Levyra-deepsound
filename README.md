@@ -123,6 +123,7 @@ I maintain the project independently alongside contributors who translate the ap
 - Optional YouTube Music sign-in with personal mixes and two-way playlist sync
 - Playlist import from Spotify, Apple Music, Deezer and local files, plus file export
 - Offline downloads saved as audio files with embedded cover art, tags and lyrics
+- Downloaded albums and playlists stay grouped in their original order, with their cover, missing tracks and one-tap completion
 - **Levyra Vault** local backups and restores for playlists, favorites, history and settings
 
 ### Lyrics & discovery

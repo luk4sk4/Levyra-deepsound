@@ -1,8 +1,11 @@
 package com.luc4n3x.levyra.ui.library
 
+import com.luc4n3x.levyra.domain.BatchDownloadKind
 import com.luc4n3x.levyra.domain.DownloadOwnership
 import com.luc4n3x.levyra.domain.DownloadedTrack
+import com.luc4n3x.levyra.domain.LibrarySort
 import com.luc4n3x.levyra.domain.Playlist
+import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -29,17 +32,17 @@ class OfflineCollectionsTest {
     fun artistsGroupByLeadArtistAndSortBySize() {
         val artists = buildOfflineCollections(items, emptyList(), emptyList(), emptyList()).artists
         assertEquals(listOf("Queen", "Muse"), artists.map { it.title })
-        assertEquals(listOf("download:1", "download:2"), artists.first().itemKeys)
+        assertEquals(listOf("download:1", "download:2"), artists.first().keys())
     }
 
     @Test
     fun mixesCoverRecentFavoritesMostPlayedAndSmartOffline() {
         val mixes = buildOfflineCollections(items, emptyList(), favorites = listOf(songC), mostPlayed = listOf(songB, songA)).mixes
         val byMix = mixes.associateBy { it.mix }
-        assertEquals(listOf("download:2", "download:3", "download:1"), byMix.getValue(OfflineMix.Recent).itemKeys)
-        assertEquals(listOf("download:3"), byMix.getValue(OfflineMix.Favorites).itemKeys)
-        assertEquals(listOf("download:2", "download:1"), byMix.getValue(OfflineMix.MostPlayed).itemKeys)
-        assertEquals(listOf("download:3"), byMix.getValue(OfflineMix.SmartOffline).itemKeys)
+        assertEquals(listOf("download:2", "download:3", "download:1"), byMix.getValue(OfflineMix.Recent).keys())
+        assertEquals(listOf("download:3"), byMix.getValue(OfflineMix.Favorites).keys())
+        assertEquals(listOf("download:2", "download:1"), byMix.getValue(OfflineMix.MostPlayed).keys())
+        assertEquals(listOf("download:3"), byMix.getValue(OfflineMix.SmartOffline).keys())
     }
 
     @Test
@@ -58,7 +61,7 @@ class OfflineCollectionsTest {
         )
         val result = buildOfflineCollections(items, playlists, emptyList(), emptyList()).playlists
         assertEquals(listOf("Road trip"), result.map { it.title })
-        assertEquals(listOf("download:2", "download:3"), result.single().itemKeys)
+        assertEquals(listOf("download:2", "download:3"), result.single().keys())
     }
 
     @Test
@@ -69,7 +72,7 @@ class OfflineCollectionsTest {
         val studioFavorite = track("studio-elsewhere", "Alpha", "Queen")
         val favorites = buildOfflineCollections(liveItems, emptyList(), listOf(studioFavorite), emptyList())
             .mixes.single { it.mix == OfflineMix.Favorites }
-        assertEquals(listOf("download:1"), favorites.itemKeys)
+        assertEquals(listOf("download:1"), favorites.keys())
     }
 
     @Test
@@ -78,7 +81,7 @@ class OfflineCollectionsTest {
         val mixed = (downloads + shouting).map { LibraryOfflineItem("download:${it.id}", it.toLibraryTrack(), it) }
         val artists = buildOfflineCollections(mixed, emptyList(), emptyList(), emptyList()).artists
         assertEquals(artists.map { it.key }.distinct(), artists.map { it.key })
-        assertEquals(3, artists.first { it.key == "artist:queen" }.itemKeys.size)
+        assertEquals(3, artists.first { it.key == "artist:queen" }.keys().size)
     }
 
     @Test
@@ -89,6 +92,72 @@ class OfflineCollectionsTest {
         assertNull(collections.find(null))
         assertNull(collections.find("artist:unknown"))
     }
+
+    @Test
+    fun savedAlbumKeepsItsOrderAndReportsMissingTracks() {
+        val missing = track("m", "Missing", "Queen")
+        val album = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songB, missing, songA))
+        val result = buildOfflineCollections(items, emptyList(), emptyList(), emptyList(), listOf(album)).albums.first { it.saved }
+        assertEquals(listOf("download:2", "download:1"), result.keys())
+        assertEquals(listOf("Bravo", "Missing", "Alpha"), result.entries.map { it.track.title })
+        assertEquals(listOf(missing), result.missing)
+        assertEquals("Queen", result.subtitle)
+    }
+
+    @Test
+    fun olderDownloadsStillFormAlbumsUnlessASavedOneCoversThem() {
+        val untracked = buildOfflineCollections(items, emptyList(), emptyList(), emptyList()).albums
+        assertEquals(listOf("Album"), untracked.map { it.title })
+        assertEquals(listOf("download:1", "download:2"), untracked.single().keys())
+        val album = saved("album:x", BatchDownloadKind.Album, "Album", listOf(songB, songA))
+        val covered = buildOfflineCollections(items, emptyList(), emptyList(), emptyList(), listOf(album)).albums
+        assertEquals(listOf("album:x"), covered.map { it.key })
+    }
+
+    @Test
+    fun placeholderAlbumNamesNeverBecomeAlbums() {
+        val loose = listOf(songA, songB).mapIndexed { index, song -> download(20L + index, song.copy(album = "YouTube Music"), savedAt = 1L) }
+        val looseItems = loose.map { LibraryOfflineItem("download:${it.id}", it.toLibraryTrack(), it) }
+        assertTrue(buildOfflineCollections(looseItems, emptyList(), emptyList(), emptyList()).albums.isEmpty())
+    }
+
+    @Test
+    fun downloadedPlaylistsFollowTheLiveOneAndHideWithIt() {
+        val snapshot = saved("playlist:p1", BatchDownloadKind.Playlist, "Old name", listOf(songA))
+        val remote = saved("playlist:pl-online", BatchDownloadKind.Playlist, "Online mix", listOf(songC))
+        val live = playlist("P1", "New name", listOf(songB, songA))
+        val shown = buildOfflineCollections(items, listOf(live), emptyList(), emptyList(), listOf(snapshot, remote)).playlists
+        assertEquals(setOf("New name", "Online mix"), shown.map { it.title }.toSet())
+        assertEquals(listOf("download:2", "download:1"), shown.single { it.title == "New name" }.keys())
+        val hidden = buildOfflineCollections(items, listOf(live.copy(hidden = true)), emptyList(), emptyList(), listOf(snapshot)).playlists
+        assertTrue(hidden.isEmpty())
+    }
+
+    @Test
+    fun deletingACollectionSparesTracksOtherDownloadedCollectionsNeed() {
+        val album = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songA, songB))
+        val mix = saved("playlist:y", BatchDownloadKind.Playlist, "Party", listOf(songB, songC))
+        val collections = buildOfflineCollections(items, emptyList(), emptyList(), emptyList(), listOf(album, mix))
+        assertEquals(listOf("download:1"), collections.deletableItems(collections.find("album:x")!!).map { it.key })
+    }
+
+    @Test
+    fun collectionsAreSearchedAndSorted() {
+        val jazz = saved("album:x", BatchDownloadKind.Album, "Jazz", listOf(songA))
+        val absolution = saved("album:y", BatchDownloadKind.Album, "Absolution", listOf(songC))
+        val albums = buildOfflineCollections(items, emptyList(), emptyList(), emptyList(), listOf(jazz, absolution)).albums
+        fun titles(query: String, sort: LibrarySort) =
+            filterOfflineCollections(albums, query, sort, sort.defaultDirection).map { it.title }
+        assertEquals(listOf("Absolution", "Jazz"), titles("", LibrarySort.Title))
+        assertEquals(listOf("Absolution", "Jazz"), titles("", LibrarySort.Recent))
+        assertEquals(listOf("Jazz"), titles("alpha", LibrarySort.Title))
+        assertEquals(listOf("Absolution"), titles("muse", LibrarySort.Title))
+    }
+
+    private fun OfflineCollection.keys(): List<String> = items.map { it.key }
+
+    private fun saved(key: String, kind: BatchDownloadKind, title: String, tracks: List<Track>) =
+        SavedOfflineCollection(key = key, kind = kind, title = title, artworkUrl = "", savedAt = 0L, tracks = tracks)
 
     private fun download(id: Long, track: Track, savedAt: Long, ownership: DownloadOwnership = DownloadOwnership.MANUAL) = DownloadedTrack(
         id = id,

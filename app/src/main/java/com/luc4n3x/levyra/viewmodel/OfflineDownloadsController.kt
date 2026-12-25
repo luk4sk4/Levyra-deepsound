@@ -10,6 +10,7 @@ import com.luc4n3x.levyra.data.TrackPayloadCodec
 import com.luc4n3x.levyra.data.collections.isPersonalCollectionTrack
 import com.luc4n3x.levyra.data.local.DownloadEntity
 import com.luc4n3x.levyra.data.local.DownloadedTracksDao
+import com.luc4n3x.levyra.data.local.OfflineCollectionsDao
 import com.luc4n3x.levyra.data.local.OfflineDownloadTasksDao
 import com.luc4n3x.levyra.data.locallibrary.downloadArtworkModel
 import com.luc4n3x.levyra.data.runCatchingPreservingCancellation
@@ -21,6 +22,7 @@ import com.luc4n3x.levyra.domain.DownloadedTrack
 import com.luc4n3x.levyra.domain.OfflineDownloadTask
 import com.luc4n3x.levyra.domain.OfflineLaneProgress
 import com.luc4n3x.levyra.domain.OfflineTransferState
+import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.Track
 import com.luc4n3x.levyra.domain.activeBatchDownload
 import com.luc4n3x.levyra.domain.batchDownloadKey
@@ -37,6 +39,7 @@ import com.luc4n3x.levyra.player.offline.work.OfflineDownloadBatchRef
 import com.luc4n3x.levyra.player.offline.work.OfflineExportWorker
 import com.luc4n3x.levyra.ui.download.deliveredQuality
 import com.luc4n3x.levyra.player.queue.playbackQueueIdentity
+import com.luc4n3x.levyra.ui.i18n.LevyraPersonalCollectionCatalog
 import com.luc4n3x.levyra.ui.i18n.LevyraStrings
 import com.luc4n3x.levyra.ui.i18n.artistCatalogCopy
 import com.luc4n3x.levyra.ui.i18n.smartOfflineCopy
@@ -80,6 +83,7 @@ internal class OfflineDownloadsController(
     private val offlineTransfers: MutableStateFlow<OfflineTransferState>,
     private val downloadedTracksDao: DownloadedTracksDao,
     private val offlineDownloadTasksDao: OfflineDownloadTasksDao,
+    private val offlineCollectionsDao: OfflineCollectionsDao,
     private val offlineExporter: OfflineAudioExporter,
     private val downloadQualityProbe: DownloadQualityProbe,
     private val host: OfflineDownloadsHost
@@ -146,7 +150,7 @@ internal class OfflineDownloadsController(
                 val runningTasks = domainTasks.filter { it.state in setOf("QUEUED", "RUNNING", "RETRYING") }
                 val ids = runningTasks.mapTo(linkedSetOf()) { it.taskKey }
                 val progress = runningTasks.associate { it.taskKey to it.progress.coerceIn(0, 99) }
-                val titles = runningTasks.associate { it.taskKey to it.title.ifBlank { "brano" } }
+                val titles = runningTasks.associate { it.taskKey to it.title.ifBlank { LevyraStrings.forCode(uiState.value.languageCode).song } }
                 uiState.update {
                     it.copy(
                         downloadQueue = domainTasks,
@@ -382,26 +386,35 @@ internal class OfflineDownloadsController(
             _pendingBatchCancel.value = running
             return
         }
-        val pending = tracks
+        if (batchEnqueueJobs[batchKey]?.isActive == true) return
+        val wanted = tracks
             .filter { it.id.isNotBlank() || it.videoUrl.isNotBlank() || it.title.isNotBlank() }
             .distinctBy { downloadKeyFor(it) }
-            .filterNot { track ->
-                val existing = currentState.downloads.firstOrNull { it.trackId == track.id }
-                existing?.ownership != DownloadOwnership.SMART_OFFLINE &&
-                    currentState.downloadSettings.shouldSkipExistingDownload(
+        if (wanted.isEmpty()) return
+        val pending = wanted.filterNot { track ->
+            val existing = currentState.downloads.firstOrNull { it.trackId == track.id }
+            existing?.ownership != DownloadOwnership.SMART_OFFLINE &&
+                currentState.downloadSettings.shouldSkipExistingDownload(
                     trackId = track.id,
                     downloadedTrackIds = currentState.downloadedTrackIds
                 )
-            }
-        val strings = LevyraStrings.forCode(currentState.languageCode)
-        if (pending.isEmpty()) {
-            uiState.update { it.copy(offlineExportMessage = strings.alreadyOffline) }
-            return
         }
-        if (batchEnqueueJobs[batchKey]?.isActive == true) return
+        val strings = LevyraStrings.forCode(currentState.languageCode)
         batchEnqueueJobs[batchKey] = scope.launch {
             val appContext = context
-            uiState.update { it.copy(offlineExportMessage = strings.artistCatalogCopy().downloadStartedHint) }
+            uiState.update {
+                it.copy(
+                    offlineExportMessage =
+                        if (pending.isEmpty()) strings.alreadyOffline else strings.artistCatalogCopy().downloadStartedHint
+                )
+            }
+            runCatchingPreservingCancellation {
+                withContext(Dispatchers.IO) {
+                    offlineCollectionsDao.save(
+                        SavedOfflineCollection(batchKey, kind, title, artworkUrl, System.currentTimeMillis(), wanted)
+                    )
+                }
+            }.onFailure { error -> Timber.e(error, "offline collection save failed") }
             pending.forEachIndexed { index, track ->
                 val downloadKey = downloadKeyFor(track)
                 val enqueued = runCatchingPreservingCancellation {
@@ -425,8 +438,13 @@ internal class OfflineDownloadsController(
         }.also { job -> job.invokeOnCompletion { batchEnqueueJobs.remove(batchKey, job) } }
     }
 
+    fun forgetOfflineCollection(key: String) {
+        scope.launch(Dispatchers.IO) { offlineCollectionsDao.delete(key) }
+    }
+
     fun exportTracksSequential(tracks: List<Track>, label: String) {
         val currentState = uiState.value
+        val strings = LevyraStrings.forCode(currentState.languageCode)
         val pending = tracks
             .filter { it.id.isNotBlank() || it.videoUrl.isNotBlank() || it.title.isNotBlank() }
             .distinctBy { downloadKeyFor(it) }
@@ -439,11 +457,11 @@ internal class OfflineDownloadsController(
                 )
             }
         if (pending.isEmpty()) {
-            uiState.update { it.copy(offlineExportMessage = "Già tutto offline") }
+            uiState.update { it.copy(offlineExportMessage = strings.alreadyOffline) }
             return
         }
         scope.launch {
-            uiState.update { it.copy(offlineExportMessage = "$label in coda: ${pending.size} brani") }
+            uiState.update { it.copy(offlineExportMessage = "$label · ${strings.formatTrackCount(pending.size)}") }
             pending.forEachIndexed { index, track ->
                 if (index > 0) delay(220L)
                 startTrackDownload(track, null)
@@ -560,17 +578,18 @@ internal class OfflineDownloadsController(
     private fun startTrackDownload(track: Track, qualityChoice: DownloadQualityChoice?) {
         if (tryPromoteSmartDownload(track)) return
         val downloadKey = downloadKeyFor(track)
+        val strings = LevyraStrings.forCode(uiState.value.languageCode)
         if (downloadKey in uiState.value.downloadingTrackIds || !activeDownloadKeys.add(downloadKey)) {
-            uiState.update { it.copy(offlineExportMessage = "Download già in corso: ${track.title}") }
+            uiState.update { it.copy(offlineExportMessage = "${strings.downloadInProgress}: ${track.title}") }
             return
         }
         val currentState = uiState.value
         if (currentState.downloadSettings.shouldSkipExistingDownload(track.id, currentState.downloadedTrackIds)) {
             activeDownloadKeys.remove(downloadKey)
-            uiState.update { it.copy(offlineExportMessage = "Già scaricato: ${track.title}") }
+            uiState.update { it.copy(offlineExportMessage = "${strings.alreadyOffline}: ${track.title}") }
             return
         }
-        val downloadTitle = track.title.ifBlank { "brano" }
+        val downloadTitle = track.title.ifBlank { strings.song }
         activeDownloadTitles[downloadKey] = downloadTitle
         activeDownloadTracks[downloadKey] = track
         uiState.update {
@@ -671,13 +690,13 @@ internal class OfflineDownloadsController(
             }
             val (deleted, failed) = result
             uiState.update { current ->
-                current.copy(
-                    offlineExportMessage = when {
-                        failed.isEmpty() -> "Eliminati dal dispositivo: $deleted"
-                        deleted > 0 -> "Eliminati $deleted file; ${failed.size} non rimossi"
-                        else -> "Impossibile eliminare i file selezionati"
-                    }
-                )
+                val label = LevyraPersonalCollectionCatalog.forCode(current.languageCode).removeDownloads
+                val count = if (failed.isEmpty()) {
+                    LevyraStrings.forCode(current.languageCode).formatTrackCount(deleted)
+                } else {
+                    "$deleted/${deleted + failed.size}"
+                }
+                current.copy(offlineExportMessage = "$label: $count")
             }
         }
     }
@@ -758,7 +777,7 @@ internal class OfflineDownloadsController(
 
     fun playDownloaded(download: DownloadedTrack, downloads: List<DownloadedTrack>) {
         if (download.uri.isBlank()) {
-            uiState.update { it.copy(playerError = "File offline non disponibile") }
+            uiState.update { it.copy(playerError = LevyraStrings.forCode(it.languageCode).localFileUnavailable) }
             return
         }
         val selected = offlinePlaybackTrack(download)

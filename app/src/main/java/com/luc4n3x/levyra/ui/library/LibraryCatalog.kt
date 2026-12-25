@@ -5,6 +5,7 @@ import com.luc4n3x.levyra.domain.FollowedArtist
 import com.luc4n3x.levyra.domain.LibrarySort
 import com.luc4n3x.levyra.domain.LibrarySortDirection
 import com.luc4n3x.levyra.domain.Playlist
+import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.Track
 import com.luc4n3x.levyra.domain.normalizeCatalogText
 import java.util.Locale
@@ -100,7 +101,8 @@ internal data class LibraryBrowseInput(
     val mostPlayedTracks: List<Track>,
     val followedArtists: List<FollowedArtist>,
     val sort: LibrarySort,
-    val direction: LibrarySortDirection
+    val direction: LibrarySortDirection,
+    val savedCollections: List<SavedOfflineCollection> = emptyList()
 )
 
 internal class LibraryBrowseSnapshot(
@@ -133,7 +135,7 @@ internal fun LibraryBrowseInput.buildSnapshot(): LibraryBrowseSnapshot {
         albums = filterLibraryAlbums(catalog.albums, "", sort, direction),
         artists = filterLibraryArtists(catalog.artists, "", sort, direction),
         offlineItems = filterLibraryOfflineItems(catalog.offlineItems, "", sort, direction),
-        offlineCollections = buildOfflineCollections(catalog.offlineItems, playlists, favorites, catalog.mostPlayed)
+        offlineCollections = buildOfflineCollections(catalog.offlineItems, playlists, favorites, catalog.mostPlayed, savedCollections)
     )
 }
 
@@ -523,7 +525,7 @@ internal fun filterLibraryOfflineItems(
     }
 }
 
-private fun <T> libraryTextOrder(
+internal fun <T> libraryTextOrder(
     direction: LibrarySortDirection,
     selector: (T) -> String
 ): Comparator<T> = Comparator { first, second ->
@@ -537,7 +539,7 @@ private fun <T> libraryTextOrder(
     }
 }
 
-private fun <T> libraryValueOrder(
+internal fun <T> libraryValueOrder(
     direction: LibrarySortDirection,
     selector: (T) -> Long
 ): Comparator<T> = Comparator { first, second ->
@@ -600,7 +602,10 @@ internal fun libraryDownloadForTrack(
 
 private val LibraryArtistSeparatorPattern =
     Regex("\\s+(?:feat\\.?|ft\\.?|x|×)\\s+|\\s*;\\s*|\\s+·\\s+", RegexOption.IGNORE_CASE)
-private val GenericAlbumNames = setOf("single", "singolo", "unknown", "sconosciuto", "music", "musica")
+private val GenericAlbumNames = setOf(
+    "single", "singolo", "unknown", "sconosciuto", "music", "musica",
+    "youtube music", "youtube music video", "levyra"
+)
 
 internal fun normalizeLibraryText(value: String): String = normalizeCatalogText(value)
 
@@ -620,7 +625,7 @@ private fun isUsableLibraryTrack(track: Track): Boolean {
     return track.title.isNotBlank() && (track.artist.isNotBlank() || track.id.isNotBlank() || track.videoUrl.isNotBlank())
 }
 
-private fun isGenericAlbumName(value: String): Boolean {
+internal fun isGenericAlbumName(value: String): Boolean {
     return normalizeLibraryText(value) in GenericAlbumNames
 }
 

@@ -156,6 +156,7 @@ import com.luc4n3x.levyra.ui.glassBackdropSource
 import com.luc4n3x.levyra.ui.listEntrance
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -437,6 +438,8 @@ private fun LevyraLibraryBrowseScreen(
         )
     }
     var openCollectionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openOfflineKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var openOfflineKind by rememberSaveable { mutableStateOf<OfflineCollectionKind?>(null) }
     var showCollectionImport by rememberSaveable { mutableStateOf(false) }
     val openCollection = openCollectionId?.let { id -> personalCollections.firstOrNull { it.id == id } }
     val collectionScope = rememberCoroutineScope()
@@ -474,6 +477,7 @@ private fun LevyraLibraryBrowseScreen(
 
     fun switchCategory(next: LibraryCategory) {
         if (next == category) return
+        openOfflineKind = null
         scrollPositions[category.name] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         categoryName = next.name
         selectedKeys = emptySet()
@@ -692,14 +696,19 @@ private fun LevyraLibraryBrowseScreen(
         }
     }
 
-    var offlineFilterKey by rememberSaveable { mutableStateOf<String?>(null) }
     var expandedOfflineLanes by remember { mutableStateOf(emptySet<OfflineTransferLane>()) }
     val offlineQueueStrings = offlineQueueCopy(strings.code)
-    val offlineFilter = remember(browse.offlineCollections, offlineFilterKey) { browse.offlineCollections.find(offlineFilterKey) }
-    val offlineFilterTitle = offlineFilter?.let { filter -> filter.mix?.let { offlineMixTitle(it, strings, offlineQueueStrings) } ?: filter.title }
-    val visibleOffline = remember(browse, query, sort, direction, offlineFilter) {
-        val sorted = if (presorted) browse.offlineItems else filterLibraryOfflineItems(catalog.offlineItems, query, sort, direction)
-        offlineFilter?.itemKeys?.toHashSet()?.let { keys -> sorted.filter { it.key in keys } } ?: sorted
+    val offlineColumns = offlineShelfColumns(layout, LocalConfiguration.current.screenWidthDp)
+    val openOffline = browse.offlineCollections.find(openOfflineKey).takeIf { category == LibraryCategory.Offline }
+    val offlineKind = openOfflineKind?.takeIf { category == LibraryCategory.Offline && browse.offlineCollections.of(it).isNotEmpty() }
+    val offlineShelf = remember(browse, query, sort, direction, offlineKind) {
+        offlineKind?.let { kind -> filterOfflineCollections(browse.offlineCollections.of(kind), query, sort, direction) }.orEmpty()
+    }
+    val visibleOffline = remember(browse, query, sort, direction) {
+        if (presorted) browse.offlineItems else filterLibraryOfflineItems(catalog.offlineItems, query, sort, direction)
+    }
+    val offlineMatches = remember(browse, query, visibleOffline) {
+        if (query.isBlank()) browse.offlineCollections else browse.offlineCollections.matching(query)
     }
 
     val selectedTracks = remember(category, selectedKeys, catalog, state.playlists) {
@@ -893,7 +902,7 @@ private fun LevyraLibraryBrowseScreen(
     }
     BackHandler(enabled = backEnabled && !selectionActive && openSmartCollectionName != null) { openSmartCollectionName = null }
     BackHandler(enabled = backEnabled && selectionActive) { selectedKeys = emptySet() }
-    BackHandler(enabled = backEnabled && !selectionActive && category == LibraryCategory.Offline && offlineFilter != null) { offlineFilterKey = null }
+    BackHandler(enabled = backEnabled && !selectionActive && offlineKind != null) { openOfflineKind = null }
 
     val libraryFrost = LevyraIsDefaultSkin
     val librarySearchFocus = remember(listState) { FocusRequester() }
@@ -1050,7 +1059,7 @@ private fun LevyraLibraryBrowseScreen(
             ) {
                 item(key = "library-toolbar") {
                     LibraryToolbar(
-                        category = category,
+                        category = if (offlineKind == null) category else LibraryCategory.Albums,
                         sort = sort,
                         direction = direction,
                         layout = layout,
@@ -1061,7 +1070,7 @@ private fun LevyraLibraryBrowseScreen(
                         onLayout = {
                             layoutName = if (layout == LibraryLayout.List) LibraryLayout.Grid.name else LibraryLayout.List.name
                         },
-                        onSelectAll = {
+                        onSelectAll = if (offlineKind != null) null else ({
                             selectedKeys = when (category) {
                                 LibraryCategory.Playlists -> visiblePlaylists.mapTo(linkedSetOf()) { "playlist:${it.id}" }
                                 LibraryCategory.Albums -> visibleAlbums.mapTo(linkedSetOf()) { "album:${it.key}" }
@@ -1071,7 +1080,7 @@ private fun LevyraLibraryBrowseScreen(
                                 LibraryCategory.Overview, LibraryCategory.Songs ->
                                     visibleTracks.mapTo(linkedSetOf(), ::libraryTrackKey)
                             }
-                        }
+                        })
                     )
                 }
             }
@@ -1540,44 +1549,49 @@ private fun LevyraLibraryBrowseScreen(
                     )
                 )
 
-                LibraryCategory.Offline -> {
+                LibraryCategory.Offline -> offlineKind?.let { kind ->
+                    offlineCollectionShelf(
+                        kind = kind,
+                        collections = offlineShelf,
+                        columns = offlineColumns,
+                        strings = strings,
+                        copy = offlineQueueStrings,
+                        onBack = { openOfflineKind = null },
+                        onOpen = { openOfflineKey = it.key },
+                        onPlay = { collection -> viewModel.playDownloads(collection.items.map { it.download }, shuffled = false) }
+                    )
+                } ?: run {
                     val activeBatches = visibleDownloadBatches(state.downloadBatches)
                     val hasTransfers = activeBatches.isNotEmpty() || state.downloadQueue.isNotEmpty()
-                    val offlineCollections = browse.offlineCollections
                     if (catalog.offlineItems.isNotEmpty()) {
                         item(key = "offline-hero", contentType = "offline-hero") {
                             val covers = remember(visibleOffline) {
                                 visibleOffline.asSequence()
-                                    .map { item ->
-                                        item.track.largeThumbnailUrl.ifBlank { item.track.thumbnailUrl }
-                                            .ifBlank { com.luc4n3x.levyra.domain.LevyraPersonalOrbit.youtubeFallbackArtwork(item.track).orEmpty() }
-                                    }
+                                    .map { it.offlineArtwork }
                                     .filter(String::isNotBlank)
                                     .distinct()
                                     .take(3)
                                     .toList()
                             }
                             OfflineHero(
-                                badge = strings.formatLibraryBytes(if (offlineFilter == null) state.downloadStorageBytes else visibleOffline.sumOf { it.download.sizeBytes }),
-                                title = offlineFilterTitle ?: strings.offlineDownloadsPlain,
+                                badge = strings.formatLibraryBytes(state.downloadStorageBytes),
+                                title = strings.offlineDownloadsPlain,
                                 subtitle = strings.formatTrackCount(visibleOffline.size),
                                 covers = covers,
                                 playLabel = strings.playAll,
                                 shuffleLabel = strings.shuffle,
-                                clearFilterLabel = strings.showAll.takeIf { offlineFilter != null },
                                 enabled = visibleOffline.isNotEmpty(),
-                                onClearFilter = { offlineFilterKey = null },
                                 onPlay = { viewModel.playDownloads(visibleOffline.map { it.download }, shuffled = false) },
                                 onShuffle = { viewModel.playDownloads(visibleOffline.map { it.download }, shuffled = true) }
                             )
                         }
                     }
-                    if (hasTransfers && offlineFilter == null) {
+                    if (hasTransfers) {
                         item(key = "offline-queue-title") {
                             LibrarySectionTitle(strings.downloadsInProgress, strings.downloadInProgress)
                         }
                     }
-                    if (offlineFilter == null) offlineTransferLanes(
+                    offlineTransferLanes(
                         transfers = viewModel.offlineTransfers,
                         tasks = state.downloadQueue,
                         expandedLanes = expandedOfflineLanes,
@@ -1603,49 +1617,20 @@ private fun LevyraLibraryBrowseScreen(
                             }
                         }
                     )
-                    if (catalog.offlineItems.isNotEmpty() && offlineFilter == null) {
-                        listOf(
-                            OfflineRailStyle.Mix to offlineCollections.mixes,
-                            OfflineRailStyle.Artist to offlineCollections.artists,
-                            OfflineRailStyle.Playlist to offlineCollections.playlists
-                        ).filter { it.second.isNotEmpty() }.forEach { (railStyle, collections) ->
-                            item(key = "offline-rail-${railStyle.name}", contentType = "offline-collection-rail") {
-                                OfflineCollectionRail(
-                                    title = when (railStyle) {
-                                        OfflineRailStyle.Mix -> offlineQueueStrings.offlineMixes
-                                        OfflineRailStyle.Artist -> strings.artists
-                                        OfflineRailStyle.Playlist -> strings.playlists
-                                    },
-                                    icon = when (railStyle) {
-                                        OfflineRailStyle.Mix -> Icons.Rounded.AutoAwesome
-                                        OfflineRailStyle.Artist -> Icons.Rounded.Person
-                                        OfflineRailStyle.Playlist -> Icons.AutoMirrored.Rounded.PlaylistPlay
-                                    },
-                                    seed = when (railStyle) {
-                                        OfflineRailStyle.Mix -> com.luc4n3x.levyra.ui.components.LevyraPastelPeriwinkle
-                                        OfflineRailStyle.Artist -> com.luc4n3x.levyra.ui.components.LevyraPastelRose
-                                        OfflineRailStyle.Playlist -> com.luc4n3x.levyra.ui.components.LevyraPastelLavender
-                                    },
-                                    style = railStyle,
-                                    collections = collections,
-                                    selectedKey = offlineFilterKey,
-                                    label = { collection -> collection.mix?.let { offlineMixTitle(it, strings, offlineQueueStrings) } ?: collection.title },
-                                    countLabel = strings::formatTrackCount,
-                                    onSelect = { collection ->
-                                        offlineFilterKey = collection.key
-                                        collectionScope.launch {
-                                            if (state.animationsEnabled) listState.animateScrollToItem(0)
-                                            else listState.scrollToItem(0)
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    if (offlineFilter == null) item(key = "download-health-entry") {
+                    offlineCollectionRails(
+                        collections = offlineMatches,
+                        strings = strings,
+                        copy = offlineQueueStrings,
+                        onShowAll = { kind ->
+                            openOfflineKind = kind
+                            collectionScope.launch { listState.scrollToItem(0) }
+                        },
+                        onOpen = { openOfflineKey = it.key }
+                    )
+                    item(key = "download-health-entry") {
                         com.luc4n3x.levyra.ui.downloadhealth.DownloadHealthEntry()
                     }
-                    if (offlineFilter == null) item(key = "offline-storage") {
+                    item(key = "offline-storage") {
                         val showSmartOffline = state.smartOfflineSettings.enabled || smartOfflineSummary.first > 0
                         val showStorageRow = catalog.offlineItems.isEmpty()
                         val groupCount = listOf(showSmartOffline, showStorageRow).count { it }
@@ -1687,7 +1672,7 @@ private fun LevyraLibraryBrowseScreen(
                             val track = item.track
                             val key = item.key
                             LibraryTrackRow(
-                                track = track,
+                                track = remember(item) { item.displayTrack() },
                                 selected = key in selectedKeys,
                                 selectionActive = selectionActive,
                                 isCurrent = track.id == state.currentTrack?.id,
@@ -1834,6 +1819,25 @@ private fun LevyraLibraryBrowseScreen(
                     collectionStrings = collectionStrings,
                     backEnabled = backEnabled,
                     onClose = { openCollectionId = null }
+                )
+            }
+        }
+
+        val shownOffline = rememberLastNonNull(openOffline)
+        AnimatedVisibility(
+            visible = openOffline != null,
+            enter = LevyraMotion.pageEnter(state.animationsEnabled, LocalLayoutDirection.current == LayoutDirection.Rtl),
+            exit = LevyraMotion.pageExit(state.animationsEnabled, LocalLayoutDirection.current == LayoutDirection.Rtl)
+        ) {
+            shownOffline?.let { collection ->
+                OfflineCollectionScreen(
+                    collection = collection,
+                    deletable = browse.offlineCollections.deletableItems(collection),
+                    state = state,
+                    viewModel = viewModel,
+                    backEnabled = backEnabled && openOffline != null,
+                    onDelete = deleteOfflineDownloads,
+                    onClose = { openOfflineKey = null }
                 )
             }
         }

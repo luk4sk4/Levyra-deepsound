@@ -153,6 +153,7 @@ import com.luc4n3x.levyra.domain.FollowedArtist
 import com.luc4n3x.levyra.domain.FreshDiscovery
 import com.luc4n3x.levyra.domain.LevyraAmbientSettings
 import com.luc4n3x.levyra.domain.ReleaseRadarEntry
+import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.SearchFilter
 import com.luc4n3x.levyra.domain.SearchResults
 import com.luc4n3x.levyra.domain.SimilarSongsSelector
@@ -258,6 +259,8 @@ import com.luc4n3x.levyra.feature.radio.RadioRepository
 import com.luc4n3x.levyra.feature.radio.RadioStation
 import com.luc4n3x.levyra.feature.radio.isLiveRadio
 import com.luc4n3x.levyra.feature.radio.liveRadioNowPlaying
+import com.luc4n3x.levyra.ui.library.OfflineCollection
+import com.luc4n3x.levyra.ui.library.OfflineCollectionKind
 import com.luc4n3x.levyra.ui.theme.LevyraTypographyController
 import com.luc4n3x.levyra.widget.LevyraWidgetBridge
 import com.luc4n3x.levyra.widget.LevyraWidgetCenter
@@ -435,6 +438,10 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
     private val database = LevyraDatabase.get(application.applicationContext)
     private val downloadedTracksDao = database.downloadedTracksDao()
     private val offlineDownloadTasksDao = database.offlineDownloadTasksDao()
+    private val offlineCollectionsDao = database.offlineCollectionsDao()
+    internal val savedOfflineCollections: Flow<List<SavedOfflineCollection>> = offlineCollectionsDao.observeAll()
+        .map { rows -> rows.map { it.toSavedCollection() } }
+        .flowOn(Dispatchers.IO)
     private val appUpdateRepository = AppUpdateRepository(application.applicationContext)
     private val lyricsRepository = LyricsRepository(application.applicationContext)
     private val sponsorBlockRepository = SponsorBlockRepository()
@@ -1141,6 +1148,7 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
         _offlineTransfers,
         downloadedTracksDao,
         offlineDownloadTasksDao,
+        offlineCollectionsDao,
         offlineExporter,
         downloadQualityProbe,
         object : OfflineDownloadsHost {
@@ -6273,6 +6281,16 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cancelBatchDownload(batchKey: String) = offlineDownloads.cancelBatchDownload(batchKey)
 
+    internal fun downloadOfflineCollection(collection: OfflineCollection) = startBatchDownload(
+        kind = if (collection.kind == OfflineCollectionKind.Album) BatchDownloadKind.Album else BatchDownloadKind.Playlist,
+        canonicalId = collection.key.substringAfter(':'),
+        title = collection.title,
+        artworkUrl = collection.coverUrl,
+        tracks = collection.entries.map { it.track }
+    )
+
+    fun forgetOfflineCollection(key: String) = offlineDownloads.forgetOfflineCollection(key)
+
     fun openDownloadsFolder() {
         _downloadsFolderRequests.tryEmit(Unit)
     }
@@ -6297,7 +6315,7 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
     private fun playlistBatchUnavailableMessage(): String =
         LevyraStrings.forCode(_state.value.languageCode).playlistEmpty
 
-    fun exportTracks(tracks: List<Track>, label: String = "Selezione offline") {
+    fun exportTracks(tracks: List<Track>, label: String = LevyraStrings.forCode(_state.value.languageCode).download) {
         exportTracksSequential(tracks, label)
     }
 
@@ -6542,7 +6560,7 @@ class LevyraViewModel(application: Application) : AndroidViewModel(application) 
         val tracks = _state.value.sharedMediaPreview?.tracks.orEmpty()
         if (tracks.isEmpty()) return
         dismissSharedMedia()
-        exportTracksSequential(tracks, if (tracks.size == 1) "Brano condiviso" else "Contenuto condiviso")
+        exportTracksSequential(tracks, LevyraStrings.forCode(_state.value.languageCode).download)
     }
 
     fun openExploreZone(zone: ExploreZone) {

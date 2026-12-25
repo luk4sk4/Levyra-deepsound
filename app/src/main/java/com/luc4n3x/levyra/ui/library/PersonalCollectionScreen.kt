@@ -416,7 +416,7 @@ private fun LazyListScope.personalCollectionSyncErrorItem(
 }
 
 @Composable
-private fun PersonalCollectionActions(
+internal fun PersonalCollectionActions(
     tracks: List<Track>,
     downloadedIds: Set<String>,
     selectionActive: Boolean,
@@ -459,7 +459,7 @@ private fun PersonalCollectionActions(
     }
 }
 
-private fun LazyListScope.personalCollectionOfflineItem(
+internal fun LazyListScope.personalCollectionOfflineItem(
     downloadedCount: Int,
     trackCount: Int,
     activeDownloads: Int,
@@ -529,7 +529,7 @@ private fun LazyListScope.personalCollectionTrackItems(
 }
 
 @Composable
-private fun BoxScope.PersonalCollectionSelectionBar(
+internal fun BoxScope.PersonalCollectionSelectionBar(
     selection: TrackSelectionState,
     selectableIds: List<String>,
     selectedTracks: List<Track>,
@@ -562,7 +562,7 @@ private fun BoxScope.PersonalCollectionSelectionBar(
 }
 
 @Composable
-private fun PersonalCollectionPlaylistDialog(
+internal fun PersonalCollectionPlaylistDialog(
     tracks: List<Track>,
     state: LevyraUiState,
     onDismiss: () -> Unit,
@@ -614,7 +614,7 @@ private fun PersonalCollectionRemoveDialog(
 }
 
 @Composable
-private fun PersonalCollectionDeleteDownloadsDialog(
+internal fun PersonalCollectionDeleteDownloadsDialog(
     visible: Boolean,
     downloads: List<DownloadedTrack>,
     cancelLabel: String,

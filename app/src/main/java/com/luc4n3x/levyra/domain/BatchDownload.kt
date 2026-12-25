@@ -37,6 +37,15 @@ data class BatchDownload(
         get() = failed > 0 && active == 0
 }
 
+data class SavedOfflineCollection(
+    val key: String,
+    val kind: BatchDownloadKind,
+    val title: String,
+    val artworkUrl: String,
+    val savedAt: Long,
+    val tracks: List<Track>
+)
+
 fun batchDownloadKindOf(raw: String): BatchDownloadKind =
     BatchDownloadKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BatchDownloadKind.Album
 

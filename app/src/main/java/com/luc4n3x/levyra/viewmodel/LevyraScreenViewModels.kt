@@ -70,6 +70,7 @@ import com.luc4n3x.levyra.ui.homePersonalOrbitFilledTracks
 import com.luc4n3x.levyra.ui.i18n.LevyraStrings
 import com.luc4n3x.levyra.ui.library.LibraryBrowseInput
 import com.luc4n3x.levyra.ui.library.LibraryBrowseSnapshot
+import com.luc4n3x.levyra.ui.library.OfflineCollection
 import com.luc4n3x.levyra.ui.library.buildSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -497,6 +498,7 @@ class LibraryViewModel(root: LevyraViewModel) : LevyraScreenViewModel(root, ::li
     internal val browse: StateFlow<LibraryBrowseSnapshot?> = root.state
         .map(::libraryBrowseInput)
         .distinctUntilChanged()
+        .combine(root.savedOfflineCollections) { input, saved -> input.copy(savedCollections = saved) }
         .conflate()
         .map { input -> withContext(Dispatchers.Default) { input.buildSnapshot() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -538,6 +540,8 @@ class LibraryViewModel(root: LevyraViewModel) : LevyraScreenViewModel(root, ::li
     fun cancelDownload(taskKey: String) = root.cancelDownload(taskKey)
     fun retryBatchDownload(batchKey: String) = root.retryBatchDownload(batchKey)
     fun cancelBatchDownload(batchKey: String) = root.cancelBatchDownload(batchKey)
+    internal fun downloadOfflineCollection(collection: OfflineCollection) = root.downloadOfflineCollection(collection)
+    fun forgetOfflineCollection(key: String) = root.forgetOfflineCollection(key)
     fun closePlaylist() = root.closePlaylist()
     fun createPlaylist(name: String, firstTrack: Track? = null) = root.createPlaylist(name, firstTrack)
     fun createPlaylistWithTracks(name: String, tracks: List<Track>) = root.createPlaylistWithTracks(name, tracks)

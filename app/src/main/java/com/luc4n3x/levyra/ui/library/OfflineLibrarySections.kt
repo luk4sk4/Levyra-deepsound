@@ -1,6 +1,17 @@
 package com.luc4n3x.levyra.ui.library
 
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.IconButton
+import com.luc4n3x.levyra.ui.i18n.LocalLevyraStrings
+import com.luc4n3x.levyra.ui.components.LevyraBackButton
+import com.luc4n3x.levyra.ui.playlistimport.MosaicArtwork
+import com.luc4n3x.levyra.ui.theme.LevyraCyan
+import com.luc4n3x.levyra.ui.theme.LevyraType
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -17,7 +28,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Favorite
@@ -42,7 +52,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
@@ -67,7 +76,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -244,9 +252,7 @@ internal fun OfflineHero(
     covers: List<String>,
     playLabel: String,
     shuffleLabel: String,
-    clearFilterLabel: String?,
     enabled: Boolean,
-    onClearFilter: () -> Unit,
     onPlay: () -> Unit,
     onShuffle: () -> Unit
 ) {
@@ -287,19 +293,6 @@ internal fun OfflineHero(
                 ) {
                     Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = tone.onContainer, modifier = Modifier.size(16.dp))
                     Text(badge, color = tone.onContainer, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                Spacer(Modifier.weight(1f))
-                if (clearFilterLabel != null) {
-                    FilledTonalIconButton(
-                        onClick = onClearFilter,
-                        shape = MaterialShapes.Cookie4Sided.toShape(),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = tone.onContainer.copy(alpha = 0.14f),
-                            contentColor = tone.onContainer
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = clearFilterLabel)
-                    }
                 }
             }
             Spacer(Modifier.height(OfflineHeroTitleGap))
@@ -409,12 +402,11 @@ private data class OfflineCoverSlot(
     val rotation: Float
 )
 
-internal enum class OfflineRailStyle { Mix, Artist, Playlist }
-
 private val OfflineMixTileSize = 148.dp
-private val OfflineArtistSize = 96.dp
-private val OfflinePlaylistSize = 128.dp
+private val OfflineArtistSize = 104.dp
+private val OfflineCoverSize = 148.dp
 private val OfflineTileShape = RoundedCornerShape(28.dp)
+private val OfflineCoverShape = RoundedCornerShape(24.dp)
 
 internal fun offlineMixSeed(mix: OfflineMix): Color = when (mix) {
     OfflineMix.Recent -> LevyraUtilitySeed
@@ -430,68 +422,150 @@ private fun offlineMixIcon(mix: OfflineMix): ImageVector = when (mix) {
     OfflineMix.SmartOffline -> Icons.Rounded.AutoAwesome
 }
 
-@Composable
-internal fun OfflineCollectionRail(
-    title: String,
-    icon: ImageVector,
-    seed: Color,
-    style: OfflineRailStyle,
-    collections: List<OfflineCollection>,
-    selectedKey: String?,
-    label: (OfflineCollection) -> String,
-    countLabel: (Int) -> String,
-    onSelect: (OfflineCollection) -> Unit
+internal fun offlineKindTitle(kind: OfflineCollectionKind, strings: LevyraStrings, copy: OfflineQueueCopy): String = when (kind) {
+    OfflineCollectionKind.Album -> strings.albumsPlain.replaceFirstChar { it.uppercase() }
+    OfflineCollectionKind.Playlist -> strings.playlists
+    OfflineCollectionKind.Mix -> copy.offlineMixes
+    OfflineCollectionKind.Artist -> strings.artists
+}
+
+internal fun offlineCollectionTitle(collection: OfflineCollection, strings: LevyraStrings, copy: OfflineQueueCopy): String =
+    collection.mix?.let { offlineMixTitle(it, strings, copy) } ?: collection.title
+
+private fun offlineKindIcon(kind: OfflineCollectionKind): ImageVector = when (kind) {
+    OfflineCollectionKind.Album -> Icons.Rounded.Album
+    OfflineCollectionKind.Playlist -> Icons.AutoMirrored.Rounded.PlaylistPlay
+    OfflineCollectionKind.Mix -> Icons.Rounded.AutoAwesome
+    OfflineCollectionKind.Artist -> Icons.Rounded.Person
+}
+
+private fun offlineKindSeed(kind: OfflineCollectionKind): Color = when (kind) {
+    OfflineCollectionKind.Album -> LevyraPastelAmber
+    OfflineCollectionKind.Playlist -> LevyraPastelLavender
+    OfflineCollectionKind.Mix -> LevyraPastelPeriwinkle
+    OfflineCollectionKind.Artist -> LevyraPastelRose
+}
+
+private val OfflineCollection.partialLabel: String?
+    get() = if (missing.isEmpty()) null else "${items.size}/${entries.size}"
+
+internal fun LazyListScope.offlineCollectionRails(
+    collections: OfflineCollections,
+    strings: LevyraStrings,
+    copy: OfflineQueueCopy,
+    onShowAll: (OfflineCollectionKind) -> Unit,
+    onOpen: (OfflineCollection) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LevyraSectionHeader(
-            title = title,
-            modifier = Modifier.padding(top = 12.dp),
-            titleColor = MaterialTheme.colorScheme.onSurface,
-            subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            leadingIcon = icon,
-            leadingSeed = seed
-        )
-        LazyRow(
-            modifier = Modifier.libraryCategoriesBleed(LibraryCategoriesGutter),
-            contentPadding = PaddingValues(horizontal = LibraryCategoriesGutter),
-            horizontalArrangement = Arrangement.spacedBy(if (style == OfflineRailStyle.Artist) 16.dp else 12.dp)
-        ) {
-            items(collections, key = { it.key }, contentType = { "offline-${style.name}" }) { collection ->
-                val selected = collection.key == selectedKey
-                val name = label(collection)
-                val count = countLabel(collection.itemKeys.size)
-                when (style) {
-                    OfflineRailStyle.Mix -> OfflineMixTile(collection, name, count, selected) { onSelect(collection) }
-                    OfflineRailStyle.Artist -> OfflineArtistCircle(collection, name, count, selected) { onSelect(collection) }
-                    OfflineRailStyle.Playlist -> OfflinePlaylistCard(collection, name, count, selected) { onSelect(collection) }
+    OfflineCollectionKind.entries.forEach { kind ->
+        val shelf = collections.of(kind)
+        if (shelf.isEmpty()) return@forEach
+        item(key = "offline-rail-${kind.name}", contentType = "offline-collection-rail") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OfflineKindHeader(kind, strings, copy, onClick = { onShowAll(kind) }.takeIf { kind != OfflineCollectionKind.Mix })
+                LazyRow(
+                    modifier = Modifier.libraryCategoriesBleed(LibraryCategoriesGutter),
+                    contentPadding = PaddingValues(horizontal = LibraryCategoriesGutter),
+                    horizontalArrangement = Arrangement.spacedBy(if (kind == OfflineCollectionKind.Artist) 16.dp else 12.dp)
+                ) {
+                    items(shelf, key = { it.key }, contentType = { "offline-${kind.name}" }) { collection ->
+                        val title = offlineCollectionTitle(collection, strings, copy)
+                        if (kind == OfflineCollectionKind.Mix) {
+                            OfflineMixTile(collection, title, strings.formatTrackCount(collection.items.size)) { onOpen(collection) }
+                        } else {
+                            OfflineCollectionCard(
+                                collection,
+                                Modifier.width(if (kind == OfflineCollectionKind.Artist) OfflineArtistSize else OfflineCoverSize)
+                            ) { onOpen(collection) }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+internal fun LazyListScope.offlineCollectionShelf(
+    kind: OfflineCollectionKind,
+    collections: List<OfflineCollection>,
+    columns: Int,
+    strings: LevyraStrings,
+    copy: OfflineQueueCopy,
+    onBack: () -> Unit,
+    onOpen: (OfflineCollection) -> Unit,
+    onPlay: (OfflineCollection) -> Unit
+) {
+    item(key = "offline-shelf-title", contentType = "offline-shelf-title") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LevyraBackButton(onClick = onBack, contentDescription = strings.back)
+            Text(
+                offlineKindTitle(kind, strings, copy),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+    }
+    if (collections.isEmpty()) {
+        item(key = "offline-shelf-empty") { LibraryEmpty(Icons.Rounded.Search, strings.emptySearchPrompt) }
+    } else if (columns > 1) {
+        items(collections.chunked(columns), key = { row -> "offline-shelf-${row.first().key}" }, contentType = { "offline-shelf-grid" }) { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { collection ->
+                    OfflineCollectionCard(collection, Modifier.weight(1f)) { onOpen(collection) }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    } else {
+        items(collections, key = { "offline-shelf-${it.key}" }, contentType = { "offline-shelf-row" }) { collection ->
+            OfflineCollectionRow(collection, onOpen = { onOpen(collection) }, onPlay = { onPlay(collection) })
+        }
+    }
+}
+
+internal fun offlineShelfColumns(layout: LibraryLayout, screenWidthDp: Int): Int =
+    if (layout == LibraryLayout.List) 1 else (screenWidthDp / OFFLINE_GRID_CELL_DP).coerceIn(2, 6)
+
+private const val OFFLINE_GRID_CELL_DP = 180
+
 @Composable
-private fun OfflineArtworkImage(collection: OfflineCollection, title: String, shape: Shape, modifier: Modifier) {
-    val track = collection.artwork
-    LibraryArtwork(
-        url = track.largeThumbnailUrl.ifBlank { track.thumbnailUrl },
-        fallbackUrl = com.luc4n3x.levyra.domain.LevyraPersonalOrbit.youtubeFallbackArtwork(track).orEmpty(),
-        title = title,
-        modifier = modifier,
-        shape = shape,
-        selected = false
+private fun OfflineKindHeader(kind: OfflineCollectionKind, strings: LevyraStrings, copy: OfflineQueueCopy, onClick: (() -> Unit)?) {
+    LevyraSectionHeader(
+        title = offlineKindTitle(kind, strings, copy),
+        modifier = Modifier.padding(top = 12.dp),
+        titleColor = MaterialTheme.colorScheme.onSurface,
+        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        onTitleClick = onClick,
+        leadingIcon = offlineKindIcon(kind),
+        leadingSeed = offlineKindSeed(kind)
     )
 }
 
 @Composable
-private fun Modifier.offlineSelectable(selected: Boolean, label: String, onClick: () -> Unit): Modifier =
-    this
-        .semantics(mergeDescendants = true) { this.selected = selected }
-        .levyraPressable(onClick = onClick, role = Role.Tab, onClickLabel = label, pressedScale = LevyraPressScale.Tile)
+internal fun OfflineCollectionCover(collection: OfflineCollection, shape: Shape, modifier: Modifier) {
+    if (collection.coverUrl.isBlank() && collection.kind == OfflineCollectionKind.Playlist && collection.covers.size > 1) {
+        MosaicArtwork(collection.covers, modifier.clip(shape))
+    } else {
+        val embedded = collection.covers.firstOrNull().orEmpty()
+        LibraryArtwork(
+            url = collection.coverUrl.ifBlank { embedded },
+            fallbackUrl = embedded,
+            title = collection.title,
+            modifier = modifier,
+            shape = shape,
+            selected = false
+        )
+    }
+}
+
+@Composable
+private fun Modifier.offlineOpen(label: String, onClick: () -> Unit): Modifier =
+    levyraPressable(onClick = onClick, role = Role.Button, onClickLabel = label, pressedScale = LevyraPressScale.Tile)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun OfflineMixTile(collection: OfflineCollection, title: String, count: String, selected: Boolean, onClick: () -> Unit) {
+private fun OfflineMixTile(collection: OfflineCollection, title: String, count: String, onClick: () -> Unit) {
     val mix = collection.mix ?: OfflineMix.Recent
     val tone = levyraUtilityColors(offlineMixSeed(mix))
     Box(
@@ -499,10 +573,9 @@ private fun OfflineMixTile(collection: OfflineCollection, title: String, count: 
             .size(OfflineMixTileSize)
             .clip(OfflineTileShape)
             .background(tone.container)
-            .then(if (selected) Modifier.border(3.dp, tone.accent, OfflineTileShape) else Modifier)
-            .offlineSelectable(selected, title, onClick)
+            .offlineOpen(title, onClick)
     ) {
-        OfflineArtworkImage(collection, title, OfflineTileShape, Modifier.fillMaxSize())
+        OfflineCollectionCover(collection, OfflineTileShape, Modifier.fillMaxSize())
         Box(
             Modifier
                 .fillMaxSize()
@@ -534,60 +607,80 @@ private fun OfflineMixTile(collection: OfflineCollection, title: String, count: 
 }
 
 @Composable
-private fun OfflineArtistCircle(collection: OfflineCollection, title: String, count: String, selected: Boolean, onClick: () -> Unit) {
-    val tone = levyraUtilityColors(LevyraUtilitySeed)
+private fun OfflineCollectionCard(collection: OfflineCollection, modifier: Modifier, onClick: () -> Unit) {
+    val strings = LocalLevyraStrings.current
+    val artist = collection.kind == OfflineCollectionKind.Artist
     Column(
-        modifier = Modifier.width(OfflineArtistSize + 8.dp).offlineSelectable(selected, title, onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = modifier.offlineOpen(collection.title, onClick),
+        horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(OfflineArtistSize + 8.dp)
-                .then(if (selected) Modifier.border(3.dp, tone.accent, CircleShape) else Modifier)
-                .padding(4.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            OfflineArtworkImage(collection, title, CircleShape, Modifier.size(OfflineArtistSize))
+        Box {
+            OfflineCollectionCover(
+                collection,
+                if (artist) CircleShape else OfflineCoverShape,
+                Modifier.fillMaxWidth().aspectRatio(1f)
+            )
+            collection.partialLabel?.let { label ->
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
         }
         Text(
-            title,
-            color = if (selected) tone.accent else MaterialTheme.colorScheme.onSurface,
+            collection.title,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
+            textAlign = if (artist) TextAlign.Center else TextAlign.Start,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Text(
+            collection.subtitle.ifBlank { strings.formatTrackCount(collection.items.size) },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(count, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
 @Composable
-private fun OfflinePlaylistCard(collection: OfflineCollection, title: String, count: String, selected: Boolean, onClick: () -> Unit) {
-    val tone = levyraUtilityColors(LevyraPastelLavender)
-    val shape = RoundedCornerShape(24.dp)
-    Column(
-        modifier = Modifier.width(OfflinePlaylistSize).offlineSelectable(selected, title, onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+private fun OfflineCollectionRow(collection: OfflineCollection, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val strings = LocalLevyraStrings.current
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(LibraryRowShape).offlineOpen(collection.title, onOpen).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        OfflineArtworkImage(
+        OfflineCollectionCover(
             collection,
-            title,
-            shape,
-            Modifier
-                .size(OfflinePlaylistSize)
-                .then(if (selected) Modifier.border(3.dp, tone.accent, shape) else Modifier)
+            if (collection.kind == OfflineCollectionKind.Artist) CircleShape else LibraryArtworkShape,
+            Modifier.size(56.dp)
         )
-        Text(
-            title,
-            color = if (selected) tone.accent else MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        Text(count, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(collection.title, color = LevyraText, style = LevyraType.contentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(collection.subtitle, collection.partialLabel ?: strings.formatTrackCount(collection.items.size))
+                    .filter(String::isNotBlank)
+                    .joinToString(" · "),
+                color = LevyraMuted,
+                style = LevyraType.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play, tint = LevyraCyan) }
     }
 }

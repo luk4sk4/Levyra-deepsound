@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-const val LEVYRA_DATABASE_VERSION = 36
+const val LEVYRA_DATABASE_VERSION = 37
 
 @Database(
     entities = [
@@ -43,7 +43,9 @@ const val LEVYRA_DATABASE_VERSION = 36
         PlaylistSyncEntity::class,
         PendingScrobbleEntity::class,
         BlockedTrackEntity::class,
-        AiTrackLabelEntity::class
+        AiTrackLabelEntity::class,
+        OfflineCollectionEntity::class,
+        OfflineCollectionTrackEntity::class
     ],
     version = LEVYRA_DATABASE_VERSION,
     exportSchema = true
@@ -74,6 +76,7 @@ abstract class LevyraDatabase : RoomDatabase() {
     abstract fun pendingScrobblesDao(): PendingScrobblesDao
     abstract fun blockedTracksDao(): BlockedTracksDao
     abstract fun aiTrackLabelsDao(): AiTrackLabelsDao
+    abstract fun offlineCollectionsDao(): OfflineCollectionsDao
 
     companion object {
         @Volatile private var instance: LevyraDatabase? = null
@@ -1004,6 +1007,35 @@ abstract class LevyraDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `offline_collections` (`collectionKey` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, `artworkUrl` TEXT NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`collectionKey`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `offline_collection_tracks` (`collectionKey` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+                        "`trackId` TEXT NOT NULL, `payload` TEXT NOT NULL, PRIMARY KEY(`collectionKey`, `position`), " +
+                        "FOREIGN KEY(`collectionKey`) REFERENCES `offline_collections`(`collectionKey`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_offline_collection_tracks_trackId` ON `offline_collection_tracks` (`trackId`)"
+                )
+                db.execSQL(
+                    "INSERT INTO offline_collections (collectionKey, kind, title, artworkUrl, savedAt) " +
+                        "SELECT batchKey, MAX(batchKind), MAX(batchTitle), MAX(batchArtworkUrl), MIN(createdAt) " +
+                        "FROM offline_download_tasks WHERE batchKey <> '' AND state <> 'CANCELLED' GROUP BY batchKey"
+                )
+                db.execSQL(
+                    "INSERT INTO offline_collection_tracks (collectionKey, position, trackId, payload) " +
+                        "SELECT t.batchKey, (SELECT COUNT(*) FROM offline_download_tasks AS o WHERE o.batchKey = t.batchKey " +
+                        "AND o.state <> 'CANCELLED' AND (o.batchPosition < t.batchPosition " +
+                        "OR (o.batchPosition = t.batchPosition AND o.taskKey < t.taskKey))), t.trackId, t.payload " +
+                        "FROM offline_download_tasks AS t WHERE t.batchKey <> '' AND t.state <> 'CANCELLED'"
+                )
+            }
+        }
+
         internal val MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1039,7 +1071,8 @@ abstract class LevyraDatabase : RoomDatabase() {
             MIGRATION_32_33,
             MIGRATION_33_34,
             MIGRATION_34_35,
-            MIGRATION_35_36
+            MIGRATION_35_36,
+            MIGRATION_36_37
         )
 
         fun get(context: Context): LevyraDatabase {

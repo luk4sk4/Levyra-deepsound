@@ -190,7 +190,7 @@ internal fun LibraryToolbar(
     onSort: (LibrarySort, LibrarySortDirection) -> Unit,
     onToggleDirection: () -> Unit,
     onLayout: () -> Unit,
-    onSelectAll: () -> Unit
+    onSelectAll: (() -> Unit)?
 ) {
     val strings = LocalLevyraStrings.current
     val colors = MaterialTheme.colorScheme
@@ -283,7 +283,7 @@ internal fun LibraryToolbar(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onSelectAll) {
+            if (onSelectAll != null) IconButton(onClick = onSelectAll) {
                 Icon(
                     Icons.Rounded.DoneAll,
                     contentDescription = strings.all,
