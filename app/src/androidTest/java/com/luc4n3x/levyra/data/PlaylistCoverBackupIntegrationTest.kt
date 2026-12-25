@@ -45,7 +45,7 @@ class PlaylistCoverBackupIntegrationTest {
     }
 
     @After
-    fun tearDown() = runBlocking {
+    fun tearDown() = runBlocking<Unit> {
         database.clearAllTables()
         backupFile.delete()
     }
