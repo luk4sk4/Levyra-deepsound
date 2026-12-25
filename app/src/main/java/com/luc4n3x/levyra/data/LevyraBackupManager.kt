@@ -86,6 +86,7 @@ import com.luc4n3x.levyra.domain.PlayerDoubleTapAction
 import com.luc4n3x.levyra.domain.PlayerLongPressAction
 import com.luc4n3x.levyra.domain.PlayerVerticalSwipeAction
 import com.luc4n3x.levyra.domain.PlayerVisualMode
+import com.luc4n3x.levyra.domain.SavedOfflineCollection
 import com.luc4n3x.levyra.domain.Track
 import com.luc4n3x.levyra.domain.VideoQualityTarget
 import java.io.ByteArrayOutputStream
@@ -475,6 +476,9 @@ class LevyraBackupManager(private val context: Context) {
             sections[DOWNLOADS_ENTRY] = writeJsonSection(zip, DOWNLOADS_ENTRY) { writer ->
                 writeJsonArray(writer, database.downloadedTracksDao().all()) { downloadToJson(it).toString() }
             }
+            sections[OFFLINE_COLLECTIONS_ENTRY] = writeJsonSection(zip, OFFLINE_COLLECTIONS_ENTRY) { writer ->
+                writeJsonArray(writer, savedOfflineCollections()) { OfflineCollectionBackupJson.toJson(it).toString() }
+            }
             sections[SETTINGS_ENTRY] = writeJsonSection(zip, SETTINGS_ENTRY) { writer ->
                 writer.write(settingsToJson(preferences.snapshot()).toString())
             }
@@ -623,6 +627,7 @@ class LevyraBackupManager(private val context: Context) {
             playlists = parsePlaylists(entries[PLAYLISTS_ENTRY].toJsonArray(), entries),
             history = parseHistory(entries[HISTORY_ENTRY].toJsonArray()),
             downloads = parseDownloads(entries[DOWNLOADS_ENTRY].toJsonArray()),
+            offlineCollections = entries[OFFLINE_COLLECTIONS_ENTRY]?.toJsonArray()?.let(OfflineCollectionBackupJson::parse),
             queue = parseQueueBackup(queueJson),
             lyricsFonts = entries[LYRICS_FONTS_ENTRY]?.toJsonArray()?.let { parseLyricsFontBackup(it, entries) }
         )
@@ -717,9 +722,13 @@ class LevyraBackupManager(private val context: Context) {
             playlists = playlists,
             history = database.listenEventsDao().all(),
             downloads = database.downloadedTracksDao().all(),
+            offlineCollections = savedOfflineCollections(),
             queue = currentQueueBackup()
         )
     }
+
+    private suspend fun savedOfflineCollections(): List<SavedOfflineCollection> =
+        database.offlineCollectionsDao().all().map { it.toSavedCollection() }
 
     private suspend fun applySnapshot(payload: VaultSnapshot, downloads: List<DownloadEntity>) {
         val restoredSettings = payload.settings.copy(
@@ -745,6 +754,7 @@ class LevyraBackupManager(private val context: Context) {
                 }
                 database.listenEventsDao().replaceAll(payload.history)
                 database.downloadedTracksDao().replaceAll(downloads)
+                payload.offlineCollections?.let { database.offlineCollectionsDao().replaceAll(it) }
                 restoreQueue(payload.queue)
             }
             invalidateFavoriteTimestampSnapshots()
@@ -1716,6 +1726,7 @@ class LevyraBackupManager(private val context: Context) {
         val playlists: List<PlaylistBackup>,
         val history: List<ListenEventEntity>,
         val downloads: List<DownloadEntity>,
+        val offlineCollections: List<SavedOfflineCollection>? = null,
         val queue: QueueBackup,
         val lyricsFonts: List<LyricsFontBackupItem>? = null
     )
@@ -1763,6 +1774,7 @@ class LevyraBackupManager(private val context: Context) {
         const val PLAYLISTS_ENTRY = "data/playlists.json"
         const val HISTORY_ENTRY = "data/history.json"
         const val DOWNLOADS_ENTRY = "data/downloads.json"
+        const val OFFLINE_COLLECTIONS_ENTRY = "data/offline_collections.json"
         const val QUEUE_ENTRY = "data/queue.json"
         const val ORGANIZATION_ENTRY = "data/library_organization.json"
         const val LYRICS_FONTS_ENTRY = "data/lyrics_fonts.json"
@@ -1787,6 +1799,7 @@ class LevyraBackupManager(private val context: Context) {
             ORGANIZATION_ENTRY,
             HISTORY_ENTRY,
             DOWNLOADS_ENTRY,
+            OFFLINE_COLLECTIONS_ENTRY,
             QUEUE_ENTRY,
             LYRICS_FONTS_ENTRY,
             LEGACY_PAYLOAD_ENTRY
